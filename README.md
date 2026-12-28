@@ -1,0 +1,204 @@
+# Pipeline Coverage Calculator
+
+[![Tests](https://github.com/shenrydev/pipeline-coverage-calculator/actions/workflows/test.yml/badge.svg)](https://github.com/shenrydev/pipeline-coverage-calculator/actions/workflows/test.yml)
+
+Do you have enough pipeline to hit the number? If not, how much more do you need, how many deals is that, and what is the last day they can be created?
+
+Type seven numbers, or load a CSV of your open deals, and get a one line answer with the working shown.
+
+It runs entirely in your browser. No signup, no API keys, no tracking.
+
+**[Try the live demo](https://shenrydev.github.io/pipeline-coverage-calculator/)**
+
+## Screenshot
+
+[![The results for the made-up example: the line "Short by $221,950. You need 26 more deals created by Feb 19, 2027.", four figures, the four output buttons, a bar chart of target, closed won, weighted pipeline and gap, and a table of the same numbers](screenshot.png)](https://shenrydev.github.io/pipeline-coverage-calculator/)
+
+The built-in example, with made-up numbers and deals, at 1280 pixels wide.
+
+## What it does
+
+- **Two ways in, on one page:** quick numbers you type, or a CSV of open deals that the page reads in your browser.
+- **Quick numbers:** quota or target for the period, closed won so far, open pipeline, historical win rate by amount, average sales cycle in days, days left in the period, and average deal size. Every field starts empty.
+- **A one line answer:** for the example it reads "Short by $221,950. You need 26 more deals created by Feb 19, 2027."
+- **The coverage this team needs, from its own win rate:** 1 divided by the win rate, not a rule of thumb. The page says that the popular "3x" figure is only right at a 33.3% win rate, and whether yours is above or below that.
+- **Gap, coverage and expected landing:** the gap to target, the coverage you have, the weighted pipeline, and where you are likely to land against the target.
+- **New pipeline still needed:** as an amount and as a number of deals, with the last day a deal can be created and still close in the period. If that day has passed, it says so.
+- **Deals from a CSV:** columns for amount, stage and close date, and for owner and created date when they are there. A column picker guesses from the header row and you can change it.
+- **Win rate for each stage:** an editable table. A stage left blank uses your overall win rate. The example's stage rates are made up and labelled as examples.
+- **Pipeline that cannot close in time:** deals with a close date after the period ends, or created so recently that an average cycle runs past the end. They are shown on their own and left out of usable coverage.
+- **Deals to check:** a close date that has passed, no close date, or no amount, with the row in the file for each.
+- **By owner:** when the file has an owner column. What is still to close is split evenly, unless you type an owner's own figure.
+- **A chart and a table:** target, closed won, weighted pipeline and gap as bars, with the same numbers in a table under it.
+- **Copy summary as Markdown, Download results as CSV, Print:** for a doc, a sheet or a meeting. The example prints on two pages.
+- **Copy link to these inputs:** a link that opens the page with the same quick numbers. Deals are never put in a link.
+- **Load an example and Clear:** try it with made-up numbers and 40 made-up deals, then start again.
+- **Keyboard and screen reader friendly:** every field has a label, messages are announced, and wide tables scroll inside their own box. It works on a screen 360 pixels wide.
+
+## Use it
+
+Open the [live demo](https://shenrydev.github.io/pipeline-coverage-calculator/), or download this repository and open `index.html`. There is nothing to install and nothing to build.
+
+1. Type the quick numbers you know. Results appear once there is a target, and say what else is missing.
+2. Optional: choose a CSV export of your open deals, or paste the rows. Check the columns the page picked.
+3. Optional: type your win rate for each stage.
+4. Read the short answer, then copy, download, print or share it.
+
+The file `sample-deals.csv` in this repository is the example's 40 deals. You can use it to see the shape of a file that works.
+
+## The deals file
+
+- CSV text, with a header row. Commas, semicolons, tabs and pipes are all read. Quoted cells and line breaks inside quotes are handled.
+- One column must hold the amount. `$12,500.00`, `12 500` and `1.250,50` are all read.
+- Dates can be `2027-03-31`, `3/31/2027`, `31/3/2027`, `31.03.2027`, `Mar 31, 2027` or `31 Mar 2027`. The page works out whether the day or the month comes first, and tells you when the file does not settle it. You can set the order by hand.
+- Limits: 5 MB, 20,000 rows and 30 different stages. Past 50 owners, the smallest are added together in one row. The first 25 deals to check are listed and the rest are counted.
+- A row with an amount or a date that cannot be read is skipped, and the page says how many and why. A row in a stage named closed, won or lost is left out, since it is not open pipeline.
+- Only the columns you pick are used. Deal names and anything else in the file are ignored.
+
+## How this is worked out
+
+| Figure | Formula |
+|---|---|
+| Gap to target | target - closed won so far, never below zero |
+| Coverage you have | usable pipeline / gap to target |
+| Coverage you need | 1 / win rate |
+| Weighted pipeline | open pipeline x win rate. With deals loaded: the sum over the stages of usable pipeline x that stage's win rate |
+| Expected landing | closed won + weighted pipeline |
+| Short of target | target - expected landing, when that is above zero |
+| New pipeline needed | short of target / win rate |
+| New deals needed | new pipeline needed / average deal size, rounded up |
+| Period ends | as of date + days left |
+| Last day to create a deal | the day the period ends - average sales cycle |
+
+- **Why 1 / win rate:** if you win 25% of the pipeline you open, each 1 of target needs 4 of pipeline. At 50% it needs 2. "3x" is the answer at a 33.3% win rate and at no other.
+- **Usable pipeline:** with no deals loaded, it is the open pipeline you typed. With deals loaded, it is the total of the deals less those that cannot close in time.
+- **Cannot close in time:** the close date is after the period ends, or the created date + the average sales cycle is after the period ends.
+- **Deals to check** stay in usable pipeline. A deal with no amount counts as zero.
+- **New deals close at your overall win rate**, not a stage rate, because a deal that does not exist yet has no stage.
+- **By owner:** coverage = the owner's usable pipeline / what the owner still has to close. Expected gap = what the owner still has to close - the owner's weighted pipeline.
+- **Edge cases:** at a 0% win rate the page says no amount of pipeline is enough. With no target, or a target of zero, it asks for one. When closed won has reached the target, it says the target is met.
+
+## The example
+
+"Load an example" fills in made-up numbers: a target of $1,000,000, $380,000 closed won, a 25% win rate, a 40 day cycle, 44 days left as of Feb 15, 2027, and an average deal of $35,000. It loads 40 made-up deals with example stage win rates of 10%, 15%, 25%, 45% and 70%.
+
+> Short by $221,950. You need 26 more deals created by Feb 19, 2027.
+
+| Measure | Value |
+|---|---|
+| Target | $1,000,000 |
+| Closed won so far | $380,000 |
+| Gap to target | $620,000 |
+| Open pipeline | $1,469,000 in 40 deals |
+| Cannot close in time | $225,000 in 6 deals |
+| Usable pipeline | $1,244,000 |
+| Coverage you have (usable pipeline / gap) | 2.0x |
+| Coverage you need (1 / win rate) | 4.0x at a 25% win rate |
+| Weighted pipeline (by stage) | $398,050 |
+| Expected landing (closed won + weighted) | $778,050 |
+| Short of target by | $221,950 |
+| New pipeline needed | $887,800 |
+| New deals needed | 26 at $35,000 each |
+| Last day to create a deal that can close in time | Feb 19, 2027 (in 4 days) |
+| Period ends | Mar 31, 2027 (in 44 days) |
+
+| Stage | Deals | Open pipeline | Usable pipeline | Win rate | Weighted |
+|---|---|---|---|---|---|
+| Discovery | 9 | $251,000 | $134,000 | 10% | $13,400 |
+| Qualified | 10 | $328,000 | $252,000 | 15% | $37,800 |
+| Proposal | 10 | $427,000 | $395,000 | 25% | $98,750 |
+| Negotiation | 7 | $304,000 | $304,000 | 45% | $136,800 |
+| Contract sent | 4 | $159,000 | $159,000 | 70% | $111,300 |
+
+It also flags 5 deals to check: 3 with a close date that has passed, 1 with no close date and 1 with no amount.
+
+## Privacy
+
+Nothing you type or load is sent anywhere, and the browser enforces that.
+
+- There is no server, no login, no cookies, no storage and no analytics.
+- A deals file is read by the page, in your browser. It is never uploaded, stored or put in a link.
+- The address bar does not change while you type. A link with your numbers is only built when you press "Copy link to these inputs".
+- The numbers in a link sit after the `#`, the part of an address a browser never sends to a server. When someone opens the link, the page reads the numbers and removes them from the address.
+- A link holds the quick numbers only. With deals loaded, the open pipeline in the link is their total, and the page that opens works from that total and your overall win rate.
+
+Details and how to check it yourself are in [SECURITY.md](SECURITY.md).
+
+## Limits
+
+- It is arithmetic on your own numbers. It assumes the future closes like the past, which is the part most likely to be wrong. It is an estimate, not a forecast.
+- There are no benchmarks in it. Every rate is one you type, and the example's numbers are made up.
+- One win rate and one cycle length stand in for every deal. Large deals, new segments and renewals often behave differently.
+- The coverage you need uses your overall win rate, and the expected landing uses the stage rates. If your stage rates are more hopeful than your overall rate, the two will not agree, and that is worth looking at.
+- The created date rule is blunt. A deal created last week can still close this period, and the tool sets it aside anyway.
+- Deals to check are counted as usable. A deal whose close date has passed may be dead, so the real figure can be lower.
+- A row in a stage named closed, won or lost is left out by its name alone.
+- The by owner table only knows owners who have an open deal in the file, and it does not know what each owner has already closed.
+- The link carries the quick numbers only: no deals, no stage rates and no owner targets.
+- Five currencies are offered. The currency changes the sign shown and nothing else. Nothing is converted.
+- Nothing is saved. Close or reload the page and the numbers and deals are gone, unless you copied a link or downloaded a file.
+
+## Security
+
+Nothing you type or load is sent anywhere, and the browser enforces that. Shared links carry the quick numbers in the link itself, and never the deals. Details and how to verify it are in [SECURITY.md](SECURITY.md).
+
+## Run the tests
+
+Needs Node 20 or newer. No install step.
+
+```bash
+node --test
+```
+
+There are 442 tests. They run on Linux and Windows on every push.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `index.html` | The page |
+| `coverage.js` | The math: gap, coverage, weighted pipeline, timing rules, flags and owners. No DOM |
+| `deals.js` | Reads amounts, dates and columns from the rows of a file, and counts what it skips. No DOM |
+| `csv.js` | Reads CSV text, and writes it with formula cells made safe |
+| `format.js` | Writes money, ratios, percents and dates |
+| `share.js` | Packs the quick numbers into a link and reads them back, refusing anything malformed |
+| `report.js` | Builds the verdict line, the Markdown summary and the CSV rows, and escapes every name from a file |
+| `chart.js` | Draws the four bars as plain SVG |
+| `sample.js` | The example's numbers and its 40 deals, built into the page |
+| `sample-deals.csv` | The same 40 made-up deals as a file |
+| `app.js` | Connects the fields and the file to the math and writes the results |
+| `guard.js` | Keeps the page hidden if another site tries to embed it |
+| `style.css` | Styles, light and dark, and the print layout |
+| `test/coverage.test.js` | Tests for the math, with edge cases |
+| `test/deals.test.js` | Tests for reading amounts, dates and columns |
+| `test/csv.test.js` | Tests for the CSV reader and writer |
+| `test/format.test.js` | Tests for money, ratios and dates |
+| `test/share.test.js` | Tests for the link, with hostile input |
+| `test/report.test.js` | Tests for the verdict, the Markdown summary and the CSV rows |
+| `test/sample.test.js` | Tests that the example gives the figures in this file |
+| `test/security.test.js` | Tests that the security promises still hold, including a run of the page's scripts against hostile links and a hostile deals file |
+
+## More free GTM tools
+
+This is one tool in a series of open source GTM tools. Each one is free, has no signup, and keeps your data on your machine.
+
+| Tool | What it does | Code |
+|---|---|---|
+| [Speed-to-Lead Calculator](https://seankhenry.com/tools/speed-to-lead-calculator) | How fast your team answers new leads, and what the delay costs. Runs in the browser. | [Source](https://github.com/shenrydev/speed-to-lead-calculator) |
+| [CRM Dedupe Auditor](https://seankhenry.com/tools/crm-dedupe-auditor) | Finds likely duplicate records in a CRM export and says why each pair matched. Runs in the browser. | [Source](https://github.com/shenrydev/crm-dedupe-auditor) |
+| [Rev Share and Payout Calculator](https://seankhenry.com/tools/rev-share-payout-calculator) | Partner payouts, tiers, holds and statements from one file. Runs in the browser. | [Source](https://github.com/shenrydev/rev-share-payout-calculator) |
+| [Dedupe CLI](https://seankhenry.com/tools/dedupe-cli) | Finds duplicate records in a CRM export from the command line, and writes a cleaned copy. | [Source](https://github.com/shenrydev/Dedupe-CLI) |
+| [GTM Agent Skills](https://seankhenry.com/tools/gtm-agent-skills) | Twelve skills that teach a coding agent common RevOps jobs. | [Source](https://github.com/shenrydev/gtm-agent-skills) |
+| [GTM MCP Server](https://seankhenry.com/tools/gtm-mcp-server) | A read-only local MCP server with thirteen tools for CRM exports. | [Source](https://github.com/shenrydev/GTMMCPserver) |
+| [RevOps Plugin for Claude Code](https://seankhenry.com/tools/revops-plugin) | The skills, an analyst agent and the server in one install. | [Source](https://github.com/shenrydev/RevOpspluginforClaudeCode) |
+| [Awesome GTM Engineering](https://seankhenry.com/tools/awesome-gtm-engineering) | A curated list of open source GTM tools, with the license on every entry. | [Source](https://github.com/shenrydev/awesome-gtm-engineering) |
+| [Agent Guardrail Starter](https://seankhenry.com/tools/agent-guardrail-starter) | A plan, limits, approval, a receipt and an undo between an automated agent and changes to your CRM records. | [Source](https://github.com/shenrydev/agent-guardrail-starter) |
+| [GTM Systems Scorecard](https://seankhenry.com/tools/gtm-systems-scorecard) | Grade your go-to-market systems in about five minutes and get a ranked list of your own gaps. Runs in the browser. | [Source](https://github.com/shenrydev/GTM-Systems-Scorecard) |
+
+## Contributing
+
+Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). Fixes to the math, with a worked example, are welcome.
+
+## License
+
+[MIT](LICENSE). Built by [Sean Henry](https://seankhenry.com).
