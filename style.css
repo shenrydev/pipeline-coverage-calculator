@@ -327,8 +327,28 @@ thead th {
   font-size: 0.8rem;
 }
 
+/* Positioned, so a label read only by screen readers scrolls with its table
+   and cannot widen the page. */
 .table-wrap {
+  position: relative;
   overflow-x: auto;
+}
+
+/* A table with many columns keeps each figure on one line and scrolls
+   sideways inside its own box on a narrow screen. */
+.wide th,
+.wide td {
+  padding-left: 0.6rem;
+  white-space: nowrap;
+}
+
+.wide th:first-child {
+  padding-left: 0.35rem;
+}
+
+.wide tbody th {
+  min-width: 6.5rem;
+  white-space: normal;
 }
 
 /* A number typed inside a table: a stage win rate or an owner's target. */
