@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Nothing on this page may contact any server. The browser enforces this. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Pipeline Coverage Calculator</title>
+    <meta
+      name="description"
+      content="Do you have enough pipeline to hit the number, and if not, how much more do you need and by when? Runs entirely in your browser. No signup, no tracking."
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script src="guard.js"></script>
+  </head>
+  <body>
+    <p class="framed-note">
+      This tool only runs on its own page.
+      <a href="https://shenrydev.github.io/pipeline-coverage-calculator/" target="_top" rel="noopener">Open the Pipeline Coverage Calculator</a>.
+    </p>
+    <noscript><p class="noscript-note">This calculator needs JavaScript. All of it runs in your browser.</p></noscript>
+    <main>
+      <header>
+        <p class="eyebrow">Open source GTM tool</p>
+        <h1>Pipeline Coverage Calculator</h1>
+        <p class="lede">
+          Do you have enough pipeline to hit the number? If not, see how much more you need, how
+          many deals that is, and the last day they can be created.
+        </p>
+        <p class="privacy">
+          <span class="dot" aria-hidden="true"></span>
+          Runs entirely in your browser. Nothing you type or load leaves this page.
+        </p>
+      </header>
+
+      <section id="quick" class="panel no-print" aria-labelledby="quick-title">
+        <h2 id="quick-title">1. Quick numbers</h2>
+        <p class="body">
+          Type what you know. Results update as you type, and say what is still missing. Every
+          field starts empty: there are no built-in benchmarks.
+        </p>
+        <form id="inputs" novalidate>
+          <div class="grid">
+            <div class="field">
+              <label for="currency">Currency</label>
+              <select id="currency">
+                <option value="USD">US dollar ($)</option>
+                <option value="EUR">Euro (&#8364;)</option>
+                <option value="GBP">British pound (&#163;)</option>
+                <option value="CAD">Canadian dollar (CA$)</option>
+                <option value="AUD">Australian dollar (A$)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="asOf">As of date</label>
+              <input id="asOf" type="date" min="1990-01-01" max="2100-12-31" aria-describedby="asOf-help" />
+              <p class="help" id="asOf-help">Today, unless you change it.</p>
+            </div>
+            <div class="field">
+              <label for="target">Quota or target for the period</label>
+              <input id="target" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" aria-describedby="target-error" />
+              <p class="error" id="target-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="closed">Closed won so far</label>
+              <input id="closed" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" aria-describedby="closed-error" />
+              <p class="error" id="closed-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="open">Open pipeline amount</label>
+              <input id="open" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" aria-describedby="open-help open-error" />
+              <p class="help" id="open-help">The total of all open deals. Filled in for you when you load deals below.</p>
+              <p class="error" id="open-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="winRate">Historical win rate, by amount (%)</label>
+              <input id="winRate" type="text" inputmode="decimal" maxlength="8" autocomplete="off" spellcheck="false" aria-describedby="winRate-help winRate-error" />
+              <p class="help" id="winRate-help">Amount won divided by amount won plus amount lost.</p>
+              <p class="error" id="winRate-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="cycleDays">Average sales cycle (days)</label>
+              <input id="cycleDays" type="text" inputmode="decimal" maxlength="8" autocomplete="off" spellcheck="false" aria-describedby="cycleDays-help cycleDays-error" />
+              <p class="help" id="cycleDays-help">From the day a deal is created to the day it is won.</p>
+              <p class="error" id="cycleDays-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="daysLeft">Days left in the period</label>
+              <input id="daysLeft" type="text" inputmode="decimal" maxlength="8" autocomplete="off" spellcheck="false" aria-describedby="daysLeft-help daysLeft-error" />
+              <p class="help" id="daysLeft-help" role="status">Counted from the as of date.</p>
+              <p class="error" id="daysLeft-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="avgDeal">Average deal size</label>
+              <input id="avgDeal" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" aria-describedby="avgDeal-help avgDeal-error" />
+              <p class="help" id="avgDeal-help">Used to turn new pipeline into a number of deals.</p>
+              <p class="error" id="avgDeal-error" hidden></p>
+            </div>
+          </div>
+        </form>
+        <div class="actions">
+          <button type="button" id="load-example" class="button">Load an example</button>
+          <button type="button" id="clear" class="button">Clear</button>
+          <span id="start-status" class="help" role="status"></span>
+        </div>
+      </section>
+
+      <section id="deals" class="panel no-print" aria-labelledby="deals-title">
+        <h2 id="deals-title">2. Open deals (optional)</h2>
+        <p class="body">
+          Load a CSV export of your open deals to weight the pipeline by stage, set aside the deals
+          that cannot close in time, and flag the ones to check. The file is read by this page, in
+          your browser. It is never uploaded, stored or put in a link.
+        </p>
+        <div class="field">
+          <label for="deals-file">Choose a CSV file of open deals</label>
+          <input id="deals-file" type="file" accept=".csv,text/csv,text/plain" aria-describedby="deals-file-help" />
+          <p class="help" id="deals-file-help">
+            It needs a column for the amount. Columns for stage, close date, owner and created date
+            are used when they are there. Up to 5 MB and 20,000 rows.
+          </p>
+        </div>
+        <details>
+          <summary>Or paste the rows</summary>
+          <div class="field">
+            <label for="deals-paste">CSV text, with the header row first</label>
+            <textarea id="deals-paste" rows="5" spellcheck="false" autocomplete="off"></textarea>
+          </div>
+          <div class="actions">
+            <button type="button" id="use-paste" class="button">Use the pasted rows</button>
+          </div>
+        </details>
+        <p class="error" id="deals-error" role="alert" hidden></p>
+        <p class="help" id="deals-status" role="status"></p>
+
+        <div id="deals-loaded" hidden>
+          <h3 id="columns-title">Columns</h3>
+          <p class="help">Guessed from the header row. Change any that are wrong.</p>
+          <div class="grid">
+            <div class="field">
+              <label for="col-amount">Amount</label>
+              <select id="col-amount"></select>
+            </div>
+            <div class="field">
+              <label for="col-stage">Stage</label>
+              <select id="col-stage"></select>
+            </div>
+            <div class="field">
+              <label for="col-close">Close date</label>
+              <select id="col-close"></select>
+            </div>
+            <div class="field">
+              <label for="col-owner">Owner</label>
+              <select id="col-owner"></select>
+            </div>
+            <div class="field">
+              <label for="col-created">Created date</label>
+              <select id="col-created"></select>
+            </div>
+            <div class="field">
+              <label for="date-order">Date order</label>
+              <select id="date-order">
+                <option value="auto">Work it out from the file</option>
+                <option value="mdy">Month first, as in 3/31/2027</option>
+                <option value="dmy">Day first, as in 31/3/2027</option>
+              </select>
+            </div>
+          </div>
+
+          <h3 id="stage-rates-title">Win rate for each stage</h3>
+          <p class="help" id="stage-rates-note"></p>
+          <div class="table-wrap">
+            <table id="stage-rates" aria-labelledby="stage-rates-title">
+              <thead>
+                <tr>
+                  <th scope="col">Stage</th>
+                  <th scope="col">Deals</th>
+                  <th scope="col">Open pipeline</th>
+                  <th scope="col">Win rate (%)</th>
+                </tr>
+              </thead>
+              <tbody id="stage-rate-rows"></tbody>
+            </table>
+          </div>
+          <p class="error" id="stage-rates-error" hidden></p>
+          <div class="actions">
+            <button type="button" id="remove-deals" class="button">Remove the deals</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="results" class="results" aria-labelledby="results-title">
+        <h2 id="results-title">Results</h2>
+        <p class="headline-label">The short answer</p>
+        <p class="headline" id="verdict" role="status"></p>
+        <p class="help" id="disclaimer">
+          An estimate from the numbers you typed and the deals you loaded. It assumes your past win
+          rate and cycle length hold. It is not a forecast.
+        </p>
+
+        <div id="results-body" hidden>
+          <dl class="cards" id="cards">
+            <div class="card">
+              <dt>Gap to target</dt>
+              <dd id="card-gap"></dd>
+            </div>
+            <div class="card">
+              <dt>Coverage you have</dt>
+              <dd id="card-have"></dd>
+            </div>
+            <div class="card">
+              <dt>Coverage you need</dt>
+              <dd id="card-need"></dd>
+            </div>
+            <div class="card">
+              <dt>Expected landing</dt>
+              <dd id="card-landing"></dd>
+            </div>
+          </dl>
+
+          <div class="actions no-print">
+            <button type="button" id="copy-summary" class="button">Copy summary as Markdown</button>
+            <button type="button" id="save-csv" class="button">Download results as CSV</button>
+            <button type="button" id="copy-link" class="button">Copy link to these inputs</button>
+            <button type="button" id="print" class="button">Print</button>
+            <span id="copy-status" class="help" role="status"></span>
+          </div>
+          <p class="help no-print" id="link-note">
+            The link holds the quick numbers only. Deals from a file, stage win rates and owner
+            targets are never put in a link.
+          </p>
+          <div id="copy-box" class="copy-box no-print" hidden>
+            <label for="copy-text" id="copy-box-label">Copy this text by hand</label>
+            <textarea id="copy-text" rows="8" readonly></textarea>
+          </div>
+
+          <h3 id="chart-title">Target, closed won, weighted pipeline and gap</h3>
+          <div id="chart" class="bar-chart" role="img"></div>
+          <div class="table-wrap">
+            <table id="measure-table" aria-labelledby="chart-title">
+              <thead>
+                <tr>
+                  <th scope="col">Measure</th>
+                  <th scope="col">Value</th>
+                </tr>
+              </thead>
+              <tbody id="measure-rows"></tbody>
+            </table>
+          </div>
+
+          <h3 id="coverage-title">The coverage this team needs</h3>
+          <p class="body" id="coverage-note"></p>
+
+          <div id="deal-results" hidden>
+            <h3 id="stages-title">Weighted pipeline by stage</h3>
+            <p class="help">
+              Usable pipeline in each stage, multiplied by that stage's win rate. Deals that cannot
+              close in time are left out.
+            </p>
+            <div class="table-wrap">
+              <table id="stage-table" aria-labelledby="stages-title">
+                <thead>
+                  <tr>
+                    <th scope="col">Stage</th>
+                    <th scope="col">Deals</th>
+                    <th scope="col">Open pipeline</th>
+                    <th scope="col">Usable pipeline</th>
+                    <th scope="col">Win rate</th>
+                    <th scope="col">Weighted</th>
+                  </tr>
+                </thead>
+                <tbody id="stage-rows"></tbody>
+              </table>
+            </div>
+
+            <h3 id="late-title">Pipeline that cannot close in time</h3>
+            <p class="body" id="late-note"></p>
+
+            <h3 id="flags-title">Deals to check</h3>
+            <p class="body" id="flags-note"></p>
+            <div class="table-wrap" id="flags-wrap">
+              <table id="flags-table" aria-labelledby="flags-title">
+                <thead>
+                  <tr>
+                    <th scope="col">Row in the file</th>
+                    <th scope="col">Stage</th>
+                    <th scope="col">Owner</th>
+                    <th scope="col">Amount</th>
+                    <th scope="col">Close date</th>
+                    <th scope="col">Why</th>
+                  </tr>
+                </thead>
+                <tbody id="flag-rows"></tbody>
+              </table>
+            </div>
+            <p class="help" id="flags-more"></p>
+
+            <div id="owner-results" hidden>
+              <h3 id="owners-title">By owner</h3>
+              <p class="help" id="owners-note">
+                What is still to close is split evenly between the owners in the file. Type an
+                owner's own figure to replace their share.
+              </p>
+              <div class="table-wrap">
+                <table id="owner-table" aria-labelledby="owners-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">Owner</th>
+                      <th scope="col">Deals</th>
+                      <th scope="col">Usable pipeline</th>
+                      <th scope="col">Weighted</th>
+                      <th scope="col">Still to close</th>
+                      <th scope="col">Coverage</th>
+                      <th scope="col">Expected gap</th>
+                    </tr>
+                  </thead>
+                  <tbody id="owner-rows"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="how" class="panel" aria-labelledby="how-title">
+        <h2 id="how-title">How this is worked out</h2>
+        <ul class="plain">
+          <li><strong>Gap to target</strong> = target - closed won so far. It is never below zero.</li>
+          <li><strong>Coverage you have</strong> = usable pipeline / gap to target. With no deals loaded, usable pipeline is the open pipeline you typed.</li>
+          <li><strong>Coverage you need</strong> = 1 / win rate. At a 25% win rate that is 4.0x. At 50% it is 2.0x. The popular "3x" rule is only right at a 33.3% win rate.</li>
+          <li><strong>Weighted pipeline</strong> = open pipeline x win rate. With deals loaded, it is the sum over the stages of usable pipeline x that stage's win rate.</li>
+          <li><strong>Expected landing</strong> = closed won + weighted pipeline.</li>
+          <li><strong>Short of target</strong> = target - expected landing, when that is above zero.</li>
+          <li><strong>New pipeline needed</strong> = short of target / win rate. New deals close at your overall win rate, not a stage rate.</li>
+          <li><strong>New deals needed</strong> = new pipeline needed / average deal size, rounded up.</li>
+          <li><strong>Last day to create a deal</strong> = the day the period ends - the average sales cycle. The period ends on the as of date + days left.</li>
+          <li><strong>Cannot close in time</strong>: a loaded deal whose close date is after the period ends, or whose created date + the average sales cycle is after the period ends. These are left out of usable pipeline.</li>
+          <li><strong>Deals to check</strong>: a close date before the as of date, no close date, or no amount. These stay in usable pipeline. A deal with no amount counts as zero.</li>
+          <li><strong>By owner</strong>: coverage = the owner's usable pipeline / what the owner still has to close. Expected gap = what the owner still has to close - the owner's weighted pipeline.</li>
+        </ul>
+      </section>
+
+      <section id="limits" class="panel" aria-labelledby="limits-title">
+        <h2 id="limits-title">Limits</h2>
+        <ul class="plain">
+          <li>It is arithmetic on your own numbers. It assumes the future closes like the past, which is the part most likely to be wrong.</li>
+          <li>There are no benchmarks in it. Every rate is one you type. The example's numbers are made up.</li>
+          <li>One win rate and one cycle length stand in for every deal. Large deals, new segments and renewals often behave differently.</li>
+          <li>The created date rule is blunt. A deal created last week can still close this period, and the tool will set it aside anyway.</li>
+          <li>A row in a stage named closed, won or lost is left out. A row with an amount or a date that cannot be read is counted and skipped.</li>
+          <li>The by owner table only knows owners who have an open deal in the file, and it does not know what each owner has already closed.</li>
+          <li>Nothing is saved. Close or reload the page and the numbers and deals are gone, unless you copied a link or downloaded a file.</li>
+        </ul>
+      </section>
+
+      <footer>
+        <p>
+          Want this wired into your CRM with live pipeline data?
+          <a href="https://seankhenry.com/?intent=project#contact" rel="noopener">Talk to Sean Henry</a>.
+        </p>
+        <p>
+          <a href="https://github.com/shenrydev/pipeline-coverage-calculator" rel="noopener">Source on GitHub</a>
+          &#183; MIT license &#183; No cookies, no analytics
+        </p>
+      </footer>
+    </main>
+
+    <script src="format.js"></script>
+    <script src="csv.js"></script>
+    <script src="deals.js"></script>
+    <script src="coverage.js"></script>
+    <script src="share.js"></script>
+    <script src="report.js"></script>
+    <script src="chart.js"></script>
+    <script src="sample.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
