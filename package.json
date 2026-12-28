@@ -1,0 +1,10 @@
+{
+  "name": "pipeline-coverage-calculator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Do you have enough pipeline to hit the number, and if not, how much more do you need and by when? Runs entirely in the browser.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test"
+  }
+}
