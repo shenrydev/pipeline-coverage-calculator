@@ -36,12 +36,43 @@
     to.amount += amount;
   }
 
-  // inputs: { target, closed, open, winRate, cycleDays, daysLeft, avgDeal, asOfDay }
+  // Where a weighted pipeline lands against the target, and the new pipeline
+  // and deals it takes to close what is left. Used once for the pipeline as
+  // it stands and once more for the slippage what-if.
+  function outcome(weighted, closedSoFar, target, hasTarget, rate, avgDeal) {
+    var out = {};
+    out.landing = weighted === null ? null : closedSoFar + weighted;
+    out.shortfall = hasTarget && out.landing !== null ? Math.max(0, target - out.landing) : null;
+    out.surplus = hasTarget && out.landing !== null ? Math.max(0, out.landing - target) : null;
+    out.short = out.shortfall !== null && out.shortfall > 0;
+    // New pipeline closes at the overall win rate, so the amount to create is
+    // the shortfall divided by it.
+    out.newPipeline = null;
+    out.newDeals = null;
+    if (out.shortfall === 0) {
+      out.newPipeline = 0;
+      out.newDeals = 0;
+    } else if (out.short && rate !== null && rate > 0) {
+      out.newPipeline = out.shortfall / rate;
+      if (avgDeal !== null && avgDeal > 0) out.newDeals = Math.ceil(out.newPipeline / avgDeal - 1e-9);
+    }
+    return out;
+  }
+
+  // inputs: { target, closed, open, winRate, cycleDays, daysLeft, avgDeal, asOfDay,
+  //           slip, periodDays, nextTarget }
   //   winRate is a percent from 0 to 100. asOfDay is a day number.
-  // loaded: null, or { deals, stageRates, ownerTargets, hasOwner }
+  //   slip        the percent of usable pipeline, by amount, that the person
+  //               expects to push out of the period. Their own assumption.
+  //   periodDays  the length of a full period in days. The next period starts
+  //               the day after this one ends and runs that many days.
+  //   nextTarget  the target for the next period.
+  // loaded: null, or { deals, stageRates, stageSlips, ownerTargets, hasOwner }
   //   deals         the list from deals.js
   //   stageRates    a Map from stage name to a win rate percent. A stage that
   //                 is not in it uses the overall win rate.
+  //   stageSlips    a Map from stage name to a push out percent. A stage that
+  //                 is not in it uses the overall percent.
   //   ownerTargets  a Map from owner name to the amount that owner still has
   //                 to close. An owner that is not in it gets an even share.
   function calculate(inputs, loaded) {
@@ -53,8 +84,13 @@
     var daysLeft = clean(source.daysLeft, MAX_DAYS);
     var avgDeal = clean(source.avgDeal, MAX_MONEY);
     var asOfDay = cleanDay(source.asOfDay);
+    var slip = clean(source.slip, 100);
+    var periodDays = clean(source.periodDays, MAX_DAYS);
+    var nextTarget = clean(source.nextTarget, MAX_MONEY);
     if (daysLeft !== null) daysLeft = Math.floor(daysLeft);
     if (cycleDays !== null) cycleDays = Math.ceil(cycleDays);
+    if (periodDays !== null) periodDays = Math.floor(periodDays);
+    if (periodDays !== null && periodDays < 1) periodDays = null;
 
     var deals = loaded && Array.isArray(loaded.deals) ? loaded.deals : null;
     var closedSoFar = closed === null ? 0 : closed;
@@ -74,6 +110,9 @@
         daysLeft: daysLeft,
         avgDeal: avgDeal,
         asOfDay: asOfDay,
+        slip: slip,
+        periodDays: periodDays,
+        nextTarget: nextTarget,
       },
       hasTarget: hasTarget,
       met: met,
@@ -86,12 +125,28 @@
       stages: [],
       owners: [],
       hasOwners: false,
+      slip: null,
+      next: null,
     };
 
     var open;
     var usable;
     var weighted;
+    // The what-if: the pipeline that is left, and what it is worth weighted,
+    // once the share the person expects to push out is taken off.
+    var slipOn = slip !== null && slip > 0;
+    var slipStages = [];
+    var pushed = null;
+    var usableAfter = null;
+    var weightedAfter = null;
     if (deals) {
+      // The next period, when its length is known: the same number of days,
+      // starting the day after this one ends.
+      var next =
+        periodEndDay !== null && periodDays !== null
+          ? { startDay: periodEndDay + 1, endDay: periodEndDay + periodDays, count: 0, amount: 0, weighted: 0, stages: [], beyond: tally() }
+          : null;
+      var nextMap = new Map();
       var stageRates = loaded.stageRates;
       var stageMap = new Map();
       var ownerMap = new Map();
@@ -182,8 +237,35 @@
             stage.weighted += (value * stage.rate) / 100;
             owner.weighted += (value * stage.rate) / 100;
           }
+        } else if (next) {
+          // A deal that cannot close in this period starts the next one when
+          // its close date falls inside it. Any other is counted as beyond.
+          if (closeDay !== null && closeDay >= next.startDay && closeDay <= next.endDay) {
+            var nextStage = nextMap.get(stageName);
+            if (!nextStage) {
+              nextStage = { name: stageName, count: 0, amount: 0, rate: stage.rate, weighted: 0 };
+              nextMap.set(stageName, nextStage);
+              next.stages.push(nextStage);
+            }
+            add(next, value);
+            add(nextStage, value);
+          } else add(next.beyond, value);
         }
       });
+      if (next) {
+        next.stages.forEach(function (nextStage) {
+          if (nextStage.rate === null) {
+            nextStage.weighted = null;
+            if (nextStage.amount > 0) next.weighted = null;
+          } else {
+            nextStage.weighted = (nextStage.amount * nextStage.rate) / 100;
+            if (next.weighted !== null) next.weighted += nextStage.weighted;
+          }
+        });
+        next.target = nextTarget;
+        next.coverage = nextTarget !== null && nextTarget > 0 ? next.amount / nextTarget : null;
+        result.next = next;
+      }
       // The weighted total is the sum over the stages. It is unknown when a
       // stage has no rate of its own and there is no overall win rate either.
       weighted = 0;
@@ -192,6 +274,33 @@
           stage.weighted = null;
           if (stage.usableAmount > 0) weighted = null;
         } else if (weighted !== null) weighted += stage.weighted;
+      });
+
+      // Each stage loses its own push out percent, or the overall one.
+      pushed = 0;
+      usableAfter = 0;
+      weightedAfter = 0;
+      result.stages.forEach(function (stage) {
+        var typedSlip = lookup(loaded.stageSlips, stage.name);
+        var stageSlip = typedSlip === null ? (slip === null ? 0 : slip) : Math.min(typedSlip, 100);
+        if (typedSlip !== null && stageSlip > 0) slipOn = true;
+        var left = (stage.usableAmount * (100 - stageSlip)) / 100;
+        var entry = {
+          name: stage.name,
+          usableAmount: stage.usableAmount,
+          slipRate: stageSlip,
+          slipIsOwn: typedSlip !== null,
+          pushed: stage.usableAmount - left,
+          usableAfter: left,
+          rate: stage.rate,
+          weightedAfter: stage.rate === null ? null : (left * stage.rate) / 100,
+        };
+        slipStages.push(entry);
+        pushed += entry.pushed;
+        usableAfter += left;
+        if (entry.weightedAfter === null) {
+          if (left > 0) weightedAfter = null;
+        } else if (weightedAfter !== null) weightedAfter += entry.weightedAfter;
       });
 
       if (loaded.hasOwner) {
@@ -228,6 +337,11 @@
       open = clean(source.open, MAX_MONEY);
       usable = open;
       weighted = open === null || rate === null ? null : open * rate;
+      if (open !== null && slip !== null) {
+        usableAfter = (open * (100 - slip)) / 100;
+        pushed = open - usableAfter;
+        weightedAfter = rate === null ? null : usableAfter * rate;
+      }
     }
 
     result.open = open;
@@ -239,21 +353,25 @@
     result.neededCoverage = rate !== null && rate > 0 ? 1 / rate : null;
     result.zeroWinRate = rate === 0;
 
-    result.landing = weighted === null ? null : closedSoFar + weighted;
-    result.shortfall = hasTarget && result.landing !== null ? Math.max(0, target - result.landing) : null;
-    result.surplus = hasTarget && result.landing !== null ? Math.max(0, result.landing - target) : null;
-    result.short = result.shortfall !== null && result.shortfall > 0;
+    var base = outcome(weighted, closedSoFar, target, hasTarget, rate, avgDeal);
+    Object.keys(base).forEach(function (key) {
+      result[key] = base[key];
+    });
 
-    // New pipeline closes at the overall win rate, so the amount to create is
-    // the shortfall divided by it.
-    result.newPipeline = null;
-    result.newDeals = null;
-    if (result.shortfall === 0) {
-      result.newPipeline = 0;
-      result.newDeals = 0;
-    } else if (result.short && rate !== null && rate > 0) {
-      result.newPipeline = result.shortfall / rate;
-      if (avgDeal !== null && avgDeal > 0) result.newDeals = Math.ceil(result.newPipeline / avgDeal - 1e-9);
+    // The same figures with the person's own slippage assumption applied.
+    if (slipOn) {
+      var after = outcome(weightedAfter, closedSoFar, target, hasTarget, rate, avgDeal);
+      after.rate = slip;
+      after.byStage = slipStages.some(function (entry) {
+        return entry.slipIsOwn;
+      });
+      after.pushed = pushed;
+      after.pushedShare = pushed !== null && usable !== null && usable > 0 ? (pushed / usable) * 100 : null;
+      after.usable = usableAfter;
+      after.usableCoverage = remaining !== null && remaining > 0 && usableAfter !== null ? usableAfter / remaining : null;
+      after.weighted = weightedAfter;
+      after.stages = slipStages;
+      result.slip = after;
     }
 
     // The last day a deal can be created and still close in the period.

@@ -470,3 +470,268 @@ test("20,000 deals are added up without trouble", () => {
   assert.equal(r.owners.length, 7);
   assert.equal(r.stages.length, 5);
 });
+
+// The slippage what-if: a percent of usable pipeline, by amount, that the
+// person expects to push out of the period.
+test("with no push out percent there is no what-if, and nothing else changes", () => {
+  assert.equal(quick().slip, null);
+  assert.equal(quick({ slip: null }).slip, null);
+  assert.equal(quick({ slip: 0 }).slip, null);
+  assert.equal(quick({ slip: "" }).slip, null);
+  const plain = quick();
+  const withSlip = quick({ slip: 30 });
+  for (const key of ["open", "usable", "weighted", "landing", "shortfall", "newPipeline", "newDeals", "coverage", "usableCoverage"]) assert.equal(withSlip[key], plain[key], key);
+});
+
+test("a push out percent takes that share off the open pipeline and works the rest out again", () => {
+  const r = quick({ slip: 20 });
+  assert.equal(r.slip.rate, 20);
+  assert.equal(r.slip.byStage, false);
+  assert.equal(r.slip.pushed, 240000);
+  assert.equal(r.slip.pushedShare, 20);
+  assert.equal(r.slip.usable, 960000);
+  near(r.slip.usableCoverage, 960000 / 620000);
+  assert.equal(r.slip.weighted, 240000);
+  assert.equal(r.slip.landing, 620000);
+  assert.equal(r.slip.shortfall, 380000);
+  assert.equal(r.slip.short, true);
+  assert.equal(r.slip.newPipeline, 1520000);
+  assert.equal(r.slip.newDeals, 61);
+  // As it stands: short by 320,000 and 52 deals.
+  assert.equal(r.shortfall, 320000);
+  assert.equal(r.newDeals, 52);
+});
+
+test("slippage can turn on pace into short", () => {
+  const r = quick({ open: 2600000, slip: 10 });
+  assert.equal(r.short, false);
+  assert.equal(r.surplus, 30000);
+  assert.equal(r.slip.short, true);
+  assert.equal(r.slip.shortfall, 35000);
+  assert.equal(r.slip.surplus, 0);
+});
+
+test("when everything pushes out, the landing is what is already closed", () => {
+  const r = quick({ slip: 100 });
+  assert.equal(r.slip.usable, 0);
+  assert.equal(r.slip.usableCoverage, 0);
+  assert.equal(r.slip.weighted, 0);
+  assert.equal(r.slip.landing, 380000);
+  assert.equal(r.slip.newPipeline, 2480000);
+});
+
+for (const [name, slip] of [["a negative number", -20], ["text", "abc"], ["markup", "<script>"], ["not a number", NaN], ["infinity", Infinity], ["an object", {}], ["a list", [20]], ["true", true]]) {
+  test(`a push out percent that is ${name} is treated as blank`, () => {
+    const r = quick({ slip });
+    assert.equal(r.inputs.slip, null);
+    assert.equal(r.slip, null);
+  });
+}
+
+test("a push out percent over 100 is capped at 100, so pipeline can never go below zero", () => {
+  const r = quick({ slip: 1e9 });
+  assert.equal(r.inputs.slip, 100);
+  assert.equal(r.slip.usable, 0);
+  assert.equal(r.slip.pushed, 1200000);
+});
+
+test("the what-if says what is missing instead of guessing", () => {
+  const noOpen = quick({ open: null, slip: 20 });
+  assert.equal(noOpen.slip.pushed, null);
+  assert.equal(noOpen.slip.usable, null);
+  assert.equal(noOpen.slip.landing, null);
+  const noRate = quick({ winRate: null, slip: 20 });
+  assert.equal(noRate.slip.usable, 960000);
+  assert.equal(noRate.slip.weighted, null);
+  assert.equal(noRate.slip.newDeals, null);
+  const zeroRate = quick({ winRate: 0, slip: 20 });
+  assert.equal(zeroRate.slip.landing, 380000);
+  assert.equal(zeroRate.slip.newPipeline, null);
+});
+
+test("when the target is already met, the what-if has no shortfall", () => {
+  const r = quick({ closed: 1200000, slip: 50 });
+  assert.equal(r.met, true);
+  assert.equal(r.slip.shortfall, 0);
+  assert.equal(r.slip.newDeals, 0);
+  assert.equal(r.slip.usableCoverage, null);
+});
+
+test("with deals loaded, the overall percent comes off each stage's usable pipeline", () => {
+  const r = withDeals(
+    [deal({ stage: "Discovery" }), deal({ stage: "Proposal", amount: 200000 }), deal({ stage: "Proposal", closeDay: END + 1 })],
+    { stageRates: new Map([["Discovery", 10], ["Proposal", 40]]) },
+    { slip: 25 }
+  );
+  assert.equal(r.usable, 300000);
+  assert.equal(r.slip.pushed, 75000);
+  assert.equal(r.slip.usable, 225000);
+  assert.equal(r.slip.weighted, 7500 + 60000);
+  assert.equal(r.slip.landing, 447500);
+  assert.equal(r.slip.byStage, false);
+  assert.deepEqual(r.slip.stages, [
+    { name: "Discovery", usableAmount: 100000, slipRate: 25, slipIsOwn: false, pushed: 25000, usableAfter: 75000, rate: 10, weightedAfter: 7500 },
+    { name: "Proposal", usableAmount: 200000, slipRate: 25, slipIsOwn: false, pushed: 50000, usableAfter: 150000, rate: 40, weightedAfter: 60000 },
+  ]);
+  // The figures as they stand, and the stage rows, are untouched.
+  assert.equal(r.weighted, 90000);
+  assert.deepEqual(Object.keys(r.stages[0]), ["name", "count", "amount", "usableCount", "usableAmount", "rate", "rateIsOwn", "weighted"]);
+});
+
+test("a stage's own push out percent replaces the overall one for that stage", () => {
+  const r = withDeals(
+    [deal({ stage: "Discovery" }), deal({ stage: "Proposal", amount: 200000 })],
+    { stageRates: new Map([["Discovery", 10], ["Proposal", 40]]), stageSlips: new Map([["Discovery", 50], ["Other", 90]]) },
+    { slip: 10 }
+  );
+  assert.equal(r.slip.byStage, true);
+  assert.deepEqual(r.slip.stages.map((stage) => [stage.name, stage.slipRate, stage.slipIsOwn, stage.pushed]), [["Discovery", 50, true, 50000], ["Proposal", 10, false, 20000]]);
+  assert.equal(r.slip.pushed, 70000);
+  near(r.slip.pushedShare, (70000 / 300000) * 100);
+  assert.equal(r.slip.weighted, 5000 + 72000);
+});
+
+test("a stage percent alone turns the what-if on, and a stage set to zero is left whole", () => {
+  const on = withDeals([deal({ stage: "Discovery" }), deal({ stage: "Proposal" })], { stageSlips: new Map([["Discovery", 40]]) });
+  assert.equal(on.slip.rate, null);
+  assert.equal(on.slip.byStage, true);
+  assert.equal(on.slip.pushed, 40000);
+  const zero = withDeals([deal({ stage: "Discovery" }), deal({ stage: "Proposal" })], { stageSlips: new Map([["Discovery", 0]]) }, { slip: 20 });
+  assert.deepEqual(zero.slip.stages.map((stage) => stage.pushed), [0, 20000]);
+  const off = withDeals([deal()], { stageSlips: new Map([["Proposal", 0]]) });
+  assert.equal(off.slip, null);
+});
+
+test("stage push out percents that are not usable numbers are ignored, and one over 100 is capped", () => {
+  const r = withDeals(
+    [deal({ stage: "A" }), deal({ stage: "B" }), deal({ stage: "C" }), deal({ stage: "__proto__" })],
+    { stageSlips: new Map([["A", -5], ["B", "<script>"], ["C", 500], ["__proto__", 50]]) },
+    { slip: 10 }
+  );
+  assert.deepEqual(r.slip.stages.map((stage) => [stage.name, stage.slipRate]), [["A", 10], ["B", 10], ["C", 100], ["__proto__", 50]]);
+  assert.equal({}.slipRate, undefined);
+  for (const bad of [null, undefined, {}, [], "text", { Proposal: 50 }]) {
+    const other = withDeals([deal()], { stageSlips: bad }, { slip: 10 });
+    assert.equal(other.slip.pushed, 10000);
+  }
+});
+
+test("pipeline that cannot close in time is never pushed out twice", () => {
+  const r = withDeals([deal(), deal({ closeDay: END + 1, amount: 70000 })], {}, { slip: 50 });
+  assert.equal(r.usable, 100000);
+  assert.equal(r.slip.pushed, 50000);
+  assert.equal(r.slip.usable, 50000);
+});
+
+// The next period, from the same deals.
+const next = (deals, inputs, extra) => withDeals(deals, extra, Object.assign({ periodDays: 90, nextTarget: 400000 }, inputs)).next;
+
+test("there is no next period without deals, without an end date or without a period length", () => {
+  assert.equal(quick({ periodDays: 90, nextTarget: 400000 }).next, null);
+  assert.equal(next([deal()], { periodDays: null }), null);
+  assert.equal(next([deal()], { daysLeft: null }), null);
+  assert.equal(withDeals([deal()]).next, null);
+});
+
+test("the next period starts the day after this one ends and runs the same number of days", () => {
+  const n = next([deal()]);
+  assert.equal(n.startDay, END + 1);
+  assert.equal(n.endDay, END + 90);
+  assert.equal(F.isoDate(n.startDay), "2027-04-01");
+  assert.equal(F.isoDate(n.endDay), "2027-06-29");
+  assert.equal(next([deal()], { periodDays: 1 }).endDay, END + 1);
+  assert.equal(next([deal()], { periodDays: 90.9 }).endDay, END + 90);
+});
+
+for (const [name, periodDays] of [["zero", 0], ["less than a day", 0.5], ["a negative number", -90], ["text", "ninety"], ["not a number", NaN], ["infinity", Infinity], ["markup", "<img>"]]) {
+  test(`a period length that is ${name} gives no next period`, () => {
+    assert.equal(next([deal({ closeDay: END + 5 })], { periodDays }), null);
+  });
+}
+
+test("a period length past ten years is capped", () => {
+  assert.equal(next([deal()], { periodDays: 1e9 }).endDay, END + C.MAX_DAYS);
+});
+
+test("only deals that cannot close in this period and close inside the next one start it", () => {
+  const n = next([
+    deal({ closeDay: END, amount: 1 }),
+    deal({ closeDay: END + 1, amount: 20 }),
+    deal({ closeDay: END + 90, amount: 300 }),
+    deal({ closeDay: END + 91, amount: 4000 }),
+    deal({ closeDay: AS_OF - 5, amount: 50000 }),
+  ]);
+  assert.equal(n.count, 2);
+  assert.equal(n.amount, 320);
+  assert.deepEqual(n.beyond, { count: 1, amount: 4000 });
+});
+
+test("a deal set aside for being too new counts only when its close date is inside the next period", () => {
+  const n = next([
+    deal({ createdDay: END - 10, closeDay: AS_OF + 20, amount: 100 }),
+    deal({ createdDay: END - 10, closeDay: null, amount: 2000 }),
+    deal({ createdDay: END - 10, closeDay: END + 30, amount: 30000 }),
+  ]);
+  assert.equal(n.count, 1);
+  assert.equal(n.amount, 30000);
+  assert.deepEqual(n.beyond, { count: 2, amount: 2100 });
+});
+
+test("the next period's weighted amount uses each stage's win rate", () => {
+  const n = next(
+    [deal({ stage: "Discovery", closeDay: END + 5 }), deal({ stage: "Discovery", closeDay: END + 6, amount: 50000 }), deal({ stage: "Other", closeDay: END + 7, amount: 40000 }), deal({ stage: "Proposal" })],
+    {},
+    { stageRates: new Map([["Discovery", 10]]) }
+  );
+  assert.deepEqual(n.stages, [
+    { name: "Discovery", count: 2, amount: 150000, rate: 10, weighted: 15000 },
+    { name: "Other", count: 1, amount: 40000, rate: 25, weighted: 10000 },
+  ]);
+  assert.equal(n.weighted, 25000);
+  assert.equal(n.amount, 190000);
+});
+
+test("the next period's weighted amount is unknown when a stage has no rate at all", () => {
+  const n = next([deal({ stage: "Discovery", closeDay: END + 5 }), deal({ stage: "Other", closeDay: END + 7 })], { winRate: null }, { stageRates: new Map([["Discovery", 10]]) });
+  assert.equal(n.weighted, null);
+  assert.deepEqual(n.stages.map((stage) => stage.weighted), [10000, null]);
+});
+
+test("coverage at the start is the starting pipeline divided by the next target", () => {
+  const n = next([deal({ closeDay: END + 5 }), deal({ closeDay: END + 6 })]);
+  assert.equal(n.target, 400000);
+  assert.equal(n.coverage, 0.5);
+});
+
+for (const [name, nextTarget] of [["blank", null], ["zero", 0], ["a negative number", -5], ["text", "lots"], ["markup", "<script>"], ["not a number", NaN]]) {
+  test(`a next target that is ${name} gives no coverage and still shows the starting pipeline`, () => {
+    const n = next([deal({ closeDay: END + 5 })], { nextTarget });
+    assert.equal(n.coverage, null);
+    assert.equal(n.amount, 100000);
+  });
+}
+
+test("a next period with nothing in it is empty, not missing", () => {
+  const n = next([deal()]);
+  assert.equal(n.count, 0);
+  assert.equal(n.amount, 0);
+  assert.equal(n.weighted, 0);
+  assert.equal(n.coverage, 0);
+  assert.deepEqual(n.stages, []);
+});
+
+test("stage names in the next period are kept in a Map, so a hostile one cannot reach an object's own keys", () => {
+  const n = next([deal({ stage: "__proto__", closeDay: END + 5 }), deal({ stage: "constructor", closeDay: END + 5 }), deal({ stage: 5, closeDay: END + 5 })]);
+  assert.deepEqual(n.stages.map((stage) => stage.name), ["__proto__", "constructor", ""]);
+  assert.equal({}.amount, undefined);
+});
+
+test("the next period and the what-if leave the figures for this period alone", () => {
+  const deals = [deal(), deal({ closeDay: END + 5, amount: 70000 })];
+  const plain = withDeals(deals);
+  const both = withDeals(deals, { stageSlips: new Map([["Proposal", 30]]) }, { slip: 20, periodDays: 90, nextTarget: 5 });
+  for (const key of ["open", "usable", "weighted", "landing", "shortfall", "newPipeline", "newDeals", "coverage", "usableCoverage", "createByDay"]) assert.equal(both[key], plain[key], key);
+  assert.deepEqual(both.stages, plain.stages);
+  assert.deepEqual(both.late, plain.late);
+  assert.deepEqual(both.owners, plain.owners);
+});
