@@ -14,6 +14,9 @@ const Sample = require("../sample.js");
 
 const SITE = "https://shenrydev.github.io/pipeline-coverage-calculator/";
 const EXAMPLE_LINK = "#v=1&cur=USD&on=2027-02-15&t=1000000&c=380000&o=1469000&w=25&s=40&d=44&a=35000";
+// What the example adds to its link since the what-if and the next period.
+// EXAMPLE_LINK is kept as it was, as a link made before them.
+const EXAMPLE_NEWER = "&sl=20&pd=90&nt=1100000";
 const EXAMPLE_VERDICT = "Short by $221,950. You need 26 more deals created by Feb 19, 2027.";
 
 // Every file in the project, apart from what git and the editor keep.
@@ -286,7 +289,7 @@ test("the only attributes a script sets are a fixed, harmless few", () => {
 test("an element id made by a script is a fixed word and a position, never text from a file", () => {
   const app = read("app.js");
   const ids = [...app.matchAll(/tableInput\(([^,]+),/g)].map((m) => m[1]).filter((id) => id !== "id");
-  assert.deepEqual(ids, ['"stage-rate-" + index', '"owner-target-" + index']);
+  assert.deepEqual(ids, ['"stage-rate-" + index', '"stage-slip-" + index', '"owner-target-" + index']);
   assert.equal(app.match(/\.id = /g).length, 1);
 });
 
@@ -405,7 +408,7 @@ test("the styles set no fixed width that could push a narrow screen sideways", (
 test("every control on the page has a label, and every button has words on it", () => {
   const ids = [...html.matchAll(/<(?:input|select|textarea|progress)\b[^>]*\sid="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(ids, [
-    "currency", "asOf", "target", "closed", "open", "winRate", "cycleDays", "daysLeft", "avgDeal",
+    "currency", "asOf", "target", "closed", "open", "winRate", "cycleDays", "daysLeft", "avgDeal", "slip", "periodDays", "nextTarget",
     "deals-file", "deals-paste", "col-amount", "col-stage", "col-close", "col-owner", "col-created", "date-order", "copy-text",
   ]);
   ids.forEach((id) => assert.match(html, new RegExp(`<label for="${id}"`), `${id} has no label`));
@@ -785,7 +788,7 @@ test("the copied link holds the quick numbers and nothing from the deals, and op
   page.click("load-example");
   page.typeIn("owner-target-0", "123456");
   page.click("copy-link");
-  assert.deepEqual(page.copied, [SITE + EXAMPLE_LINK]);
+  assert.deepEqual(page.copied, [SITE + EXAMPLE_LINK + EXAMPLE_NEWER]);
   assert.doesNotMatch(page.copied[0], /Avery|Priya|Proposal|Discovery|123456|Example/);
   const opened = openPage(EXAMPLE_LINK);
   assert.equal(opened.get("target").value, "1000000");
@@ -796,6 +799,9 @@ test("the copied link holds the quick numbers and nothing from the deals, and op
   assert.equal(opened.get("deal-results").hidden, true);
   // The numbers are taken out of the address once they are read.
   assert.deepEqual(opened.replaced, [SITE]);
+  // A link made before the what-if leaves its fields empty and shows no what-if.
+  ["slip", "periodDays", "nextTarget"].forEach((id) => assert.equal(opened.get(id).value, "", id));
+  assert.equal(opened.get("slip-results").hidden, true);
 });
 
 test("a link pasted into a page that is already open replaces the numbers and drops the loaded deals", () => {
@@ -1038,4 +1044,312 @@ test("SECURITY.md names every script the page loads, and the count it gives is r
   ["index.html"].concat(scripts).forEach((name) => assert.ok(security.includes("`" + name + "`"), name));
   assert.match(security, /It is eleven small files/);
   assert.equal(scripts.length + 1, 11);
+});
+
+// The slippage what-if and the next period view.
+const SLIP_VERDICT = "Short by $301,560. You need 35 more deals created by Feb 19, 2027.";
+const rowTexts = (page, id) => page.get(id).children.map((row) => row.children.map((cell) => cell.textContent));
+
+test("the page has no what-if and no next period until they are asked for", () => {
+  const page = openPage();
+  typeQuick(page);
+  assert.equal(page.get("slip-results").hidden, true);
+  assert.equal(page.get("slip").value, "");
+  assert.equal(page.get("periodDays").value, "");
+  assert.equal(page.get("nextTarget").value, "");
+  assert.equal(page.text("periodDays-help"), "The next period starts the day after this one ends and runs this many days.");
+});
+
+test("typing a push out percent shows both answers side by side and leaves the short answer alone", () => {
+  const page = openPage();
+  typeQuick(page);
+  const before = page.text("verdict");
+  page.type("slip", "20");
+  assert.equal(page.get("slip-results").hidden, false);
+  assert.equal(page.text("verdict"), before);
+  assert.equal(page.text("slip-before"), before);
+  assert.equal(page.text("slip-after"), "Short by $380,000. You need 61 more deals created by Feb 19, 2027.");
+  assert.equal(page.text("slip-after-label"), "With 20% pushed out");
+  assert.equal(page.text("slip-heading"), "With 20% pushed out");
+  assert.match(page.text("slip-note"), /^Your own assumption: 20% of open pipeline, by amount, pushes out of this period\. That is \$240,000\./);
+  assert.match(page.text("slip-note"), /not a measured rate/);
+  assert.deepEqual(rowTexts(page, "slip-rows"), [
+    ["Pipeline pushed out of the period", "$0", "$240,000 (20%)"],
+    ["Open pipeline", "$1,200,000", "$960,000"],
+    ["Coverage you have", "1.9x", "1.5x"],
+    ["Weighted pipeline", "$300,000", "$240,000"],
+    ["Expected landing", "$680,000", "$620,000"],
+    ["Short of target by", "$320,000", "$380,000"],
+    ["New pipeline needed", "$1,280,000", "$1,520,000"],
+    ["New deals needed", "52", "61"],
+  ]);
+  assert.equal(page.get("slip-stage-wrap").hidden, true);
+  // The cards and the chart still show the figures as they stand.
+  assert.equal(page.text("card-landing"), "$680,000");
+  page.type("slip", "");
+  assert.equal(page.get("slip-results").hidden, true);
+  page.type("slip", "0");
+  assert.equal(page.get("slip-results").hidden, true);
+});
+
+for (const [value, message] of [["150", "Use a percent from 0 to 100."], ["-20", "Use a number of zero or more."], ["<script>alert(1)</script>", "Use a number of zero or more."], ["twenty", "Use a number of zero or more."]]) {
+  test(`typing ${JSON.stringify(value)} as the push out percent shows a plain message and no what-if`, () => {
+    const page = openPage();
+    typeQuick(page);
+    page.type("slip", value);
+    assert.equal(page.text("slip-error"), message);
+    assert.equal(page.get("slip-error").hidden, false);
+    assert.equal(page.get("slip-results").hidden, true);
+    page.made.forEach((node) => assert.ok(!node.text.includes("<script>")));
+  });
+}
+
+test("the example shows the what-if for its made-up 20 percent, stage by stage", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.equal(page.get("slip").value, "20");
+  assert.equal(page.text("verdict"), EXAMPLE_VERDICT);
+  assert.equal(page.text("slip-before"), EXAMPLE_VERDICT);
+  assert.equal(page.text("slip-after"), SLIP_VERDICT);
+  assert.equal(page.get("slip-stage-wrap").hidden, false);
+  assert.deepEqual(rowTexts(page, "slip-stage-rows")[3], ["Negotiation", "$304,000", "$60,800 (20%)", "$243,200", "$109,440"]);
+  assert.equal(page.get("slip-rows").children.length, 8);
+  assert.deepEqual([0, 1, 2, 3, 4].map((i) => page.get("stage-slip-" + i).placeholder), ["20", "20", "20", "20", "20"]);
+  assert.deepEqual([0, 1, 2, 3, 4].map((i) => page.get("stage-slip-" + i).value), ["", "", "", "", ""]);
+  assert.match(page.text("stage-rates-note"), /The push out column is your own what-if\./);
+});
+
+test("a push out percent typed for one stage replaces the overall one there, and a bad one falls back with a message", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.typeIn("stage-slip-3", "50");
+  assert.deepEqual(rowTexts(page, "slip-stage-rows")[3], ["Negotiation", "$304,000", "$152,000 (50%)", "$152,000", "$68,400"]);
+  assert.deepEqual(rowTexts(page, "slip-stage-rows")[0], ["Discovery", "$134,000", "$26,800 (20%)", "$107,200", "$10,720"]);
+  assert.equal(page.text("slip-heading"), "With your stage percents pushed out");
+  assert.match(page.text("slip-note"), /^Your own assumption: each stage loses the push out percent you typed for it, and 20% for a stage left blank\./);
+  // The table of this period's stages is not touched by the what-if.
+  assert.equal(page.get("stage-rows").children[3].textContent, "Negotiation7$304,000$304,00045%$136,800");
+  page.typeIn("stage-slip-3", "500");
+  assert.equal(page.get("stage-rates-error").hidden, false);
+  assert.match(page.text("stage-rates-error"), /A stage push out percent must be from 0 to 100\./);
+  assert.deepEqual(rowTexts(page, "slip-stage-rows")[3], ["Negotiation", "$304,000", "$60,800 (20%)", "$243,200", "$109,440"]);
+  page.typeIn("stage-slip-3", "");
+  assert.equal(page.get("stage-rates-error").hidden, true);
+  // With the overall percent gone, one stage's percent keeps the what-if on.
+  page.typeIn("stage-slip-0", "100");
+  page.type("slip", "");
+  assert.equal(page.get("slip-results").hidden, false);
+  assert.deepEqual(rowTexts(page, "slip-stage-rows").map((row) => row[2]), ["$134,000 (100%)", "$0 (0%)", "$0 (0%)", "$0 (0%)", "$0 (0%)"]);
+  assert.equal(page.get("stage-slip-1").placeholder, "0");
+});
+
+test("the example shows what the next period starts with", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.equal(page.text("periodDays-help"), "The next period runs from Apr 1, 2027 to Jun 29, 2027.");
+  assert.equal(
+    page.text("next-note"),
+    "The next period runs from Apr 1, 2027 to Jun 29, 2027. 6 deals worth $225,000 cannot close in this period and have a close date inside it. That is its starting pipeline."
+  );
+  assert.equal(page.get("next-wrap").hidden, false);
+  assert.deepEqual(rowTexts(page, "next-rows"), [
+    ["Next period starts", "Apr 1, 2027"],
+    ["Next period ends", "Jun 29, 2027"],
+    ["Starting pipeline", "$225,000 in 6 deals"],
+    ["Target for the next period", "$1,100,000"],
+    ["Coverage at the start (starting pipeline / target)", "0.2x"],
+    ["Coverage you need (1 / win rate)", "4.0x"],
+    ["Weighted starting pipeline (by stage)", "$31,100"],
+  ]);
+  assert.deepEqual(rowTexts(page, "next-stage-rows"), [
+    ["Discovery", "3", "$117,000", "10%", "$11,700"],
+    ["Qualified", "2", "$76,000", "15%", "$11,400"],
+    ["Proposal", "1", "$32,000", "25%", "$8,000"],
+  ]);
+});
+
+test("the next period asks for what it is missing, and a shorter period leaves later deals out", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("nextTarget", "");
+  assert.equal(rowTexts(page, "next-rows")[3][1], "Type a target for the next period");
+  assert.equal(rowTexts(page, "next-rows")[4][1], "Type a target for the next period");
+  assert.equal(rowTexts(page, "next-rows")[2][1], "$225,000 in 6 deals");
+  page.type("periodDays", "");
+  assert.equal(page.get("next-wrap").hidden, true);
+  assert.equal(page.text("next-note"), "Type the days in a full period to see what the next period starts with.");
+  page.type("periodDays", "14");
+  assert.equal(page.get("next-wrap").hidden, false);
+  assert.match(page.text("next-note"), /^The next period runs from Apr 1, 2027 to Apr 14, 2027\. /);
+  assert.match(page.text("next-note"), /more deals? worth \$[\d,]+ cannot close in this period and ha(s|ve) no close date inside the next one, so (it is|they are) left out\.$/);
+  page.type("periodDays", "<img src=x onerror=alert(1)>");
+  assert.equal(page.get("next-wrap").hidden, true);
+  assert.equal(page.text("periodDays-error"), "Use a number of zero or more.");
+  page.type("daysLeft", "");
+  assert.equal(page.text("next-note"), "Type the days left in the period and the days in a full period to see what the next period starts with.");
+});
+
+test("the next period needs deals: quick numbers alone show nothing for it", () => {
+  const page = openPage();
+  typeQuick(page);
+  page.type("periodDays", "90");
+  page.type("nextTarget", "1100000");
+  assert.equal(page.get("deal-results").hidden, true);
+  assert.equal(page.text("periodDays-help"), "The next period runs from Apr 1, 2027 to Jun 29, 2027.");
+});
+
+test("the what-if and the next period are in the Markdown summary and the CSV download", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.click("copy-summary");
+  const summary = page.copied[0];
+  assert.ok(summary.includes("### What if some pipeline pushes out"));
+  assert.ok(summary.includes("| The short answer | " + EXAMPLE_VERDICT + " | " + SLIP_VERDICT + " |"));
+  assert.ok(summary.includes("| Measure | As it stands | With 20% pushed out |"));
+  assert.ok(summary.includes("Your own assumption: 20% of usable pipeline, by amount, pushes out of this period."));
+  assert.ok(summary.includes("### Next period, from the same deals"));
+  assert.ok(summary.includes("| Starting pipeline | $225,000 in 6 deals |"));
+  assert.ok(summary.indexOf("**" + EXAMPLE_VERDICT + "**") < summary.indexOf("### What if"));
+  page.click("save-csv");
+  const lines = page.downloads[0].text.split("\r\n");
+  assert.ok(lines.includes('"Slippage what-if, with pipeline pushed out",Expected landing,698440,,,,,,,,'));
+  assert.ok(lines.includes('"Slippage what-if, as it stands",Expected landing,778050,,,,,,,,'));
+  assert.ok(lines.includes("Next period,Starting pipeline,225000,,,,,,,,"));
+  assert.ok(lines.includes("Next period stage,Discovery,,3,117000,,10,11700,,,"));
+  // Every row still has the same eleven columns.
+  assert.ok(lines[0].endsWith("Coverage,Expected gap"));
+});
+
+test("clearing empties the what-if fields, and removing the deals keeps the typed percent", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.typeIn("stage-slip-0", "90");
+  page.click("remove-deals");
+  assert.equal(page.get("slip").value, "20");
+  assert.equal(page.get("slip-results").hidden, false);
+  assert.equal(page.get("slip-stage-wrap").hidden, true);
+  page.click("load-example");
+  // A stage percent typed for the old deals does not carry over.
+  assert.equal(page.get("stage-slip-0").value, "");
+  page.click("clear");
+  ["slip", "periodDays", "nextTarget"].forEach((id) => assert.equal(page.get(id).value, "", id));
+  page.type("target", "5");
+  assert.equal(page.get("slip-results").hidden, true);
+});
+
+test("the copied link carries the push out percent, the period length and the next target, and nothing typed for a stage", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.typeIn("stage-slip-2", "77");
+  page.click("copy-link");
+  assert.equal(page.copied[0], SITE + EXAMPLE_LINK + EXAMPLE_NEWER);
+  assert.doesNotMatch(page.copied[0], /77|Proposal|225000|31100/);
+  const opened = openPage(EXAMPLE_LINK + EXAMPLE_NEWER);
+  assert.equal(opened.get("slip").value, "20");
+  assert.equal(opened.get("periodDays").value, "90");
+  assert.equal(opened.get("nextTarget").value, "1100000");
+  assert.equal(opened.get("slip-results").hidden, false);
+  assert.equal(opened.text("slip-before"), "Short by $252,750. You need 29 more deals created by Feb 19, 2027.");
+  assert.equal(opened.text("slip-after"), "Short by $326,200. You need 38 more deals created by Feb 19, 2027.");
+  // Deals never travel, so the opened page has no next period view.
+  assert.equal(opened.get("deal-results").hidden, true);
+  assert.deepEqual(opened.replaced, [SITE]);
+});
+
+test("a link that only has a push out percent loads it and nothing else", () => {
+  const page = openPage("#v=1&sl=35");
+  assert.equal(page.get("slip").value, "35");
+  assert.equal(page.get("target").value, "");
+  assert.equal(page.get("results-body").hidden, true);
+});
+
+for (const [name, fragment] of [
+  ["a push out percent over 100", "#v=1&t=500000&sl=250"],
+  ["a push out percent that is markup", "#v=1&t=500000&sl=<img src=x onerror=alert(1)>"],
+  ["the push out percent twice", "#v=1&t=500000&sl=10&sl=90"],
+  ["a next target that is a script", "#v=1&t=500000&nt=<script>alert(1)</script>"],
+  ["a period length with an exponent", "#v=1&t=500000&pd=1e3"],
+  ["a stage name smuggled in", "#v=1&t=500000&sl=20&stage=Proposal"],
+]) {
+  test(`a link with ${name} changes nothing on the page`, () => {
+    const page = openPage(fragment);
+    ["target", "slip", "periodDays", "nextTarget"].forEach((id) => assert.equal(page.get(id).value, "", id));
+    assert.equal(page.get("results-body").hidden, true);
+    assert.deepEqual(page.replaced, []);
+    page.made.forEach((node) => {
+      assert.ok(!node.text.includes("onerror") && !node.text.includes("alert("));
+      assert.ok(!String(node.value).includes("onerror") && !String(node.value).includes("alert("));
+    });
+  });
+}
+
+test("hostile stage names in the what-if and the next period only ever land as plain text", () => {
+  const page = openPage();
+  typeQuick(page);
+  page.type("slip", "20");
+  page.type("periodDays", "90");
+  page.type("nextTarget", "400000");
+  page.choose(
+    "Amount,Stage,Owner,Close date\n" +
+      '100000,"' + HOSTILE.replace(/"/g, '""') + '",Avery,2027-03-01\n' +
+      '70000,"' + HOSTILE.replace(/"/g, '""') + '",Avery,2027-04-20\n' +
+      "50000,__proto__,constructor,2027-05-02\n"
+  );
+  assert.equal(page.get("slip-stage-rows").children[0].children[0].textContent, HOSTILE);
+  assert.equal(page.get("next-stage-rows").children[0].children[0].textContent, HOSTILE);
+  assert.equal(page.get("next-stage-rows").children[1].children[0].textContent, "__proto__");
+  assert.equal(rowTexts(page, "next-rows")[2][1], "$120,000 in 2 deals");
+  // The label of the stage's push out field is plain text too, and its id is a position.
+  const labels = page.made.filter((node) => node.tagName === "label" && node.text.startsWith("Percent expected to push out for the stage "));
+  assert.equal(labels.length, 2);
+  labels.forEach((label) => assert.match(label.attributes.for, /^stage-slip-\d+$/));
+  page.made.forEach((node) => {
+    Object.keys(node.attributes).forEach((key) => {
+      assert.ok(!node.attributes[key].includes("bad.example"), key);
+      assert.ok(!/onerror|onload/.test(node.attributes[key]), key);
+    });
+    assert.ok(node.id === undefined || /^[a-zA-Z0-9-]+$/.test(node.id), String(node.id));
+    assert.ok(!["script", "img", "iframe", "object", "embed", "style", "link"].includes(node.tagName), node.tagName);
+  });
+  page.click("copy-summary");
+  const summary = page.copied[0];
+  const escaped = '=HYPERLINK("http\\://bad.example")&lt;img onerror=a()&gt;\\[x\\](y)';
+  assert.ok(summary.includes("| " + escaped + " | $100,000 | $20,000 (20%) | $80,000 | $20,000 |"));
+  assert.ok(summary.includes("| " + escaped + " | 1 | $70,000 | 25% | $17,500 |"));
+  assert.ok(summary.includes("| \\_\\_proto\\_\\_ | 1 | $50,000 | 25% | $12,500 |"));
+  assert.doesNotMatch(summary, /<img|<svg/);
+  page.click("save-csv");
+  const lines = page.downloads[0].text.split("\r\n");
+  assert.equal(lines.filter((line) => line.startsWith('Next period stage,"\'=HYPERLINK(""http://bad.example"")')).length, 1);
+  assert.equal(lines.filter((line) => line.startsWith('Slippage percent by stage,"\'=HYPERLINK(""http://bad.example"")')).length, 1);
+  assert.equal(lines.filter((line) => line.startsWith('"Slippage by stage, amount pushed out","\'=HYPERLINK(""http://bad.example"")')).length, 1);
+  lines.forEach((line) => assert.doesNotMatch(line, /(^|,)"?[=+@]/, line));
+  page.click("copy-link");
+  assert.equal(page.copied[1], SITE + "#v=1&cur=USD&on=2027-02-15&t=1000000&c=380000&o=220000&w=25&s=40&d=44&a=25000&sl=20&pd=90&nt=400000");
+  assert.equal({}.polluted, undefined);
+});
+
+test("the page says whose number the push out percent is, and that it is not a benchmark", () => {
+  const flat = html.replace(/\s+/g, " ");
+  assert.match(flat, /The percent is your own assumption, not a benchmark\./);
+  assert.match(flat, /Neither is a push out percent typed for one stage\./);
+  assert.match(read("report.js"), /It is a what-if, not a measured rate/);
+});
+
+test("the what-if and the next period are worked out in the open, on the page and in the README", () => {
+  for (const text of [html.replace(/\s+/g, " "), readme]) {
+    assert.match(text, /Slippage what-if/);
+    assert.match(text, /usable pipeline x \(1 - the push out percent\)/);
+    assert.match(text, /starting pipeline \/ the next period's target/);
+  }
+});
+
+test("the README's what-if and next period figures match a real run of the page", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.ok(readme.includes("| The short answer | " + page.text("slip-before") + " | " + page.text("slip-after") + " |"));
+  rowTexts(page, "slip-rows").concat(rowTexts(page, "slip-stage-rows"), rowTexts(page, "next-rows"), rowTexts(page, "next-stage-rows")).forEach((cells) => {
+    assert.ok(readme.includes("| " + cells.join(" | ") + " |"), cells.join(" | "));
+  });
+  assert.ok(readme.includes("> " + page.text("next-note")));
 });

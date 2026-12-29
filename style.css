@@ -287,6 +287,18 @@ details .actions {
   border-radius: 10px;
 }
 
+/* Two short answers side by side: as it stands, and with the what-if. */
+.pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0 0 0.5rem;
+}
+
+.pair .card dd {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
 .card dt {
   color: var(--muted);
   font-size: 0.8rem;
@@ -349,6 +361,13 @@ thead th {
 .wide tbody th {
   min-width: 6.5rem;
   white-space: normal;
+}
+
+/* A table that sets figures side by side keeps each figure whole. A cell
+   wraps between words and never inside an amount. */
+.figures th,
+.figures td {
+  overflow-wrap: break-word;
 }
 
 /* A number typed inside a table: a stage win rate or an owner's target. */
@@ -563,6 +582,15 @@ main {
 
   .card dd {
     font-size: 12pt;
+  }
+
+  .cards.pair {
+    grid-template-columns: repeat(2, 1fr);
+    margin-top: 0.2rem;
+  }
+
+  .pair .card dd {
+    font-size: 9pt;
   }
 
   .panel h3,

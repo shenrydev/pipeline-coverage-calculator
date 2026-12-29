@@ -23,6 +23,9 @@
     ["cycleDays", Calc.MAX_DAYS],
     ["daysLeft", Calc.MAX_DAYS],
     ["avgDeal", Calc.MAX_MONEY],
+    ["slip", 100],
+    ["periodDays", Calc.MAX_DAYS],
+    ["nextTarget", Calc.MAX_MONEY],
   ];
 
   // What is loaded from a deals file. All of it lives only in this page.
@@ -32,6 +35,7 @@
     isExample: false,
     // What was typed for each stage and each owner, by name.
     stageRates: new Map(),
+    stageSlips: new Map(),
     ownerTargets: new Map(),
     stageCells: [],
     ownerCells: [],
@@ -128,10 +132,15 @@
   function loaded() {
     if (!state.read) return null;
     var rates = typedNumbers(state.stageRates, 100);
-    showError("stage-rates-error", rates.bad ? "A stage win rate must be a percent from 0 to 100. The overall win rate is used for that stage." : "");
+    var slips = typedNumbers(state.stageSlips, 100);
+    var problems = [];
+    if (rates.bad) problems.push("A stage win rate must be a percent from 0 to 100. The overall win rate is used for that stage.");
+    if (slips.bad) problems.push("A stage push out percent must be from 0 to 100. The overall percent is used for that stage.");
+    showError("stage-rates-error", problems.join(" "));
     return {
       deals: state.read.deals,
       stageRates: rates.numbers,
+      stageSlips: slips.numbers,
       ownerTargets: typedNumbers(state.ownerTargets, Calc.MAX_MONEY).numbers,
       hasOwner: state.read.has.owner,
       hasClose: state.read.has.close,
@@ -171,8 +180,10 @@
       var amount = cell(row, "");
       var field = tableInput("stage-rate-" + index, "Win rate for the stage " + stage.name + ", in percent", state.stageRates, stage.name);
       row.appendChild(field.cell);
+      var slipField = tableInput("stage-slip-" + index, "Percent expected to push out for the stage " + stage.name, state.stageSlips, stage.name);
+      row.appendChild(slipField.cell);
       body.appendChild(row);
-      return { count: count, amount: amount, input: field.input };
+      return { count: count, amount: amount, input: field.input, slipInput: slipField.input };
     });
   }
 
@@ -211,6 +222,7 @@
       cells.count.textContent = F.count(stage.count);
       cells.amount.textContent = money(stage.amount);
       cells.input.placeholder = overall === null ? "" : String(overall);
+      cells.slipInput.placeholder = result.inputs.slip === null ? "0" : String(result.inputs.slip);
       var row = make("tr");
       cell(row, stage.name, true);
       cell(row, F.count(stage.count));
@@ -223,8 +235,20 @@
     byId("stage-rates-note").textContent = state.isExample
       ? "These win rates are made-up examples. Replace them with your own. A stage left blank uses your overall win rate."
       : "A stage left blank uses your overall win rate. Type your own rate for each stage, from 0 to 100.";
+    byId("stage-rates-note").textContent += " The push out column is your own what-if. A stage left blank there uses the overall percent.";
 
     byId("late-note").textContent = Report.lateNote(result, currency(), F);
+
+    byId("next-note").textContent = Report.nextNote(result, currency(), F);
+    byId("next-wrap").hidden = !result.next;
+    fillRows("next-rows", Report.nextRows(result, currency(), F).map(function (row) {
+      return [row.label, row.text];
+    }));
+    var nextStages = result.next ? result.next.stages : [];
+    byId("next-stage-wrap").hidden = nextStages.length === 0;
+    fillRows("next-stage-rows", nextStages.map(function (stage) {
+      return [stage.name, F.count(stage.count), money(stage.amount), stage.rate === null ? Report.NEEDS_MORE : F.percent(stage.rate), money(stage.weighted)];
+    }));
 
     var flags = result.flags;
     var parts = [];
@@ -266,6 +290,42 @@
     });
   }
 
+  // Replaces the rows of a table body. Each row is a list of plain text
+  // cells, and the first cell is the row's heading.
+  function fillRows(id, rows) {
+    var body = byId(id);
+    empty(body);
+    rows.forEach(function (texts) {
+      var row = make("tr");
+      texts.forEach(function (text, index) {
+        cell(row, text, index === 0);
+      });
+      body.appendChild(row);
+    });
+  }
+
+  // The slippage what-if: the two short answers side by side, then the
+  // figures behind them. Hidden until a push out percent is typed.
+  function renderSlip(result, code) {
+    var rows = Report.slipRows(result, code, F);
+    byId("slip-results").hidden = rows.length === 0;
+    if (rows.length === 0) return;
+    var heading = Report.slipHeading(result, F);
+    byId("slip-note").textContent = Report.slipNote(result, code, F);
+    byId("slip-before").textContent = rows[0].before;
+    byId("slip-after").textContent = rows[0].after;
+    byId("slip-after-label").textContent = heading;
+    byId("slip-heading").textContent = heading;
+    fillRows("slip-rows", rows.slice(1).map(function (row) {
+      return [row.label, row.before, row.after];
+    }));
+    var stages = result.mode === "deals" ? result.slip.stages : [];
+    byId("slip-stage-wrap").hidden = stages.length === 0;
+    fillRows("slip-stage-rows", stages.map(function (stage) {
+      return [stage.name, money(stage.usableAmount), money(stage.pushed) + " (" + F.percent(stage.slipRate) + ")", money(stage.usableAfter), money(stage.weightedAfter)];
+    }));
+  }
+
   // Runs the math on what the page holds and redraws everything.
   function render() {
     var inputs = readInputs();
@@ -277,6 +337,11 @@
       result.periodEndDay === null
         ? "Counted from the as of date, " + F.date(inputs.asOfDay) + "."
         : "The period ends on " + F.date(result.periodEndDay) + ".";
+
+    byId("periodDays-help").textContent =
+      result.periodEndDay === null || result.inputs.periodDays === null
+        ? "The next period starts the day after this one ends and runs this many days."
+        : "The next period runs from " + F.date(result.periodEndDay + 1) + " to " + F.date(result.periodEndDay + result.inputs.periodDays) + ".";
 
     byId("verdict").textContent = Report.verdict(result, code, F);
     byId("results-body").hidden = !result.hasTarget;
@@ -298,6 +363,7 @@
       body.appendChild(row);
     });
     byId("coverage-note").textContent = Report.coverageNote(result, F);
+    renderSlip(result, code);
     renderDeals(result);
   }
 
@@ -386,6 +452,7 @@
     state.read = null;
     state.isExample = false;
     state.stageRates = new Map();
+    state.stageSlips = new Map();
     state.ownerTargets = new Map();
     state.stageCells = [];
     state.ownerCells = [];
@@ -492,8 +559,8 @@
   // The quick numbers travel in the part of the address after the "#", which
   // a browser never sends to a server. The link is only built when someone
   // asks for it. The address bar is never updated while typing, so the
-  // numbers stay out of browser history. Deals, stage win rates and owner
-  // targets are never part of the link.
+  // numbers stay out of browser history. Deals, stage win rates, stage push
+  // out rates and owner targets are never part of the link.
   function inputsLink() {
     var inputs = readInputs();
     inputs.currency = currency();
@@ -554,6 +621,9 @@
       cycleDays: example.cycleDays,
       daysLeft: example.daysLeft,
       avgDeal: example.avgDeal,
+      slip: example.slip,
+      periodDays: example.periodDays,
+      nextTarget: example.nextTarget,
     });
     loadText(Sample.CSV, true);
     example.stageRates.forEach(function (entry) {
@@ -587,6 +657,7 @@
     byId("col-" + field.id).addEventListener("change", function () {
       state.isExample = false;
       state.stageRates = new Map();
+      state.stageSlips = new Map();
       state.ownerTargets = new Map();
       analyse();
     });

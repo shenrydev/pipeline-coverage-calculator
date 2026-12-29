@@ -101,6 +101,30 @@
               <p class="error" id="avgDeal-error" hidden></p>
             </div>
           </div>
+          <h3 id="whatif-title">What-if and next period (optional)</h3>
+          <p class="help">
+            Leave these empty to skip them. The percent is your own assumption, not a benchmark.
+          </p>
+          <div class="grid">
+            <div class="field">
+              <label for="slip">Pipeline you expect to push out of the period (%)</label>
+              <input id="slip" type="text" inputmode="decimal" maxlength="8" autocomplete="off" spellcheck="false" aria-describedby="slip-help slip-error" />
+              <p class="help" id="slip-help">By amount. The results show the answer with and without it, side by side.</p>
+              <p class="error" id="slip-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="periodDays">Days in a full period</label>
+              <input id="periodDays" type="text" inputmode="decimal" maxlength="8" autocomplete="off" spellcheck="false" aria-describedby="periodDays-help periodDays-error" />
+              <p class="help" id="periodDays-help" role="status">The next period starts the day after this one ends and runs this many days.</p>
+              <p class="error" id="periodDays-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="nextTarget">Target for the next period</label>
+              <input id="nextTarget" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" aria-describedby="nextTarget-help nextTarget-error" />
+              <p class="help" id="nextTarget-help">Used with a deals file, to see the coverage the next period starts with.</p>
+              <p class="error" id="nextTarget-error" hidden></p>
+            </div>
+          </div>
         </form>
         <div class="actions">
           <button type="button" id="load-example" class="button">Load an example</button>
@@ -171,7 +195,7 @@
             </div>
           </div>
 
-          <h3 id="stage-rates-title">Win rate for each stage</h3>
+          <h3 id="stage-rates-title">Win rate and push out for each stage</h3>
           <p class="help" id="stage-rates-note"></p>
           <div class="table-wrap" tabindex="0" role="region" aria-labelledby="stage-rates-title">
             <table id="stage-rates" class="wide" aria-labelledby="stage-rates-title">
@@ -181,6 +205,7 @@
                   <th scope="col">Deals</th>
                   <th scope="col">Open pipeline</th>
                   <th scope="col">Win rate (%)</th>
+                  <th scope="col">Push out (%)</th>
                 </tr>
               </thead>
               <tbody id="stage-rate-rows"></tbody>
@@ -231,7 +256,7 @@
           </div>
           <p class="help no-print" id="link-note">
             The link holds the quick numbers only. Deals from a file, stage win rates and owner
-            targets are never put in a link.
+            targets are never put in a link. Neither is a push out percent typed for one stage.
           </p>
           <div id="copy-box" class="copy-box no-print" hidden>
             <label for="copy-text" id="copy-box-label">Copy this text by hand</label>
@@ -254,6 +279,47 @@
 
           <h3 id="coverage-title">The coverage this team needs</h3>
           <p class="body" id="coverage-note"></p>
+
+          <div id="slip-results" hidden>
+            <h3 id="slip-title">What if some pipeline pushes out</h3>
+            <p class="body" id="slip-note"></p>
+            <dl class="cards pair" id="slip-pair">
+              <div class="card">
+                <dt>As it stands</dt>
+                <dd id="slip-before"></dd>
+              </div>
+              <div class="card">
+                <dt id="slip-after-label">With pipeline pushed out</dt>
+                <dd id="slip-after"></dd>
+              </div>
+            </dl>
+            <div class="table-wrap" tabindex="0" role="region" aria-labelledby="slip-title">
+              <table id="slip-table" class="figures" aria-labelledby="slip-title">
+                <thead>
+                  <tr>
+                    <th scope="col">Measure</th>
+                    <th scope="col">As it stands</th>
+                    <th scope="col" id="slip-heading">With pipeline pushed out</th>
+                  </tr>
+                </thead>
+                <tbody id="slip-rows"></tbody>
+              </table>
+            </div>
+            <div class="table-wrap" id="slip-stage-wrap" tabindex="0" role="region" aria-labelledby="slip-title">
+              <table id="slip-stage-table" class="wide" aria-labelledby="slip-title">
+                <thead>
+                  <tr>
+                    <th scope="col">Stage</th>
+                    <th scope="col">Usable pipeline</th>
+                    <th scope="col">Pushed out</th>
+                    <th scope="col">Left in the period</th>
+                    <th scope="col">Weighted</th>
+                  </tr>
+                </thead>
+                <tbody id="slip-stage-rows"></tbody>
+              </table>
+            </div>
+          </div>
 
           <div id="deal-results" hidden>
             <h3 id="stages-title">Weighted pipeline by stage</h3>
@@ -279,6 +345,36 @@
 
             <h3 id="late-title">Pipeline that cannot close in time</h3>
             <p class="body" id="late-note"></p>
+
+            <h3 id="next-title">Next period, from the same deals</h3>
+            <p class="body" id="next-note"></p>
+            <div id="next-wrap" hidden>
+              <div class="table-wrap" tabindex="0" role="region" aria-labelledby="next-title">
+                <table id="next-table" class="figures" aria-labelledby="next-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">Measure</th>
+                      <th scope="col">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody id="next-rows"></tbody>
+                </table>
+              </div>
+              <div class="table-wrap" id="next-stage-wrap" tabindex="0" role="region" aria-labelledby="next-title">
+                <table id="next-stage-table" class="wide" aria-labelledby="next-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">Stage</th>
+                      <th scope="col">Deals</th>
+                      <th scope="col">Starting pipeline</th>
+                      <th scope="col">Win rate</th>
+                      <th scope="col">Weighted</th>
+                    </tr>
+                  </thead>
+                  <tbody id="next-stage-rows"></tbody>
+                </table>
+              </div>
+            </div>
 
             <h3 id="flags-title">Deals to check</h3>
             <p class="body" id="flags-note"></p>
@@ -339,6 +435,8 @@
           <li><strong>New deals needed</strong> = new pipeline needed / average deal size, rounded up.</li>
           <li><strong>Last day to create a deal</strong> = the day the period ends - the average sales cycle. The period ends on the as of date + days left.</li>
           <li><strong>Cannot close in time</strong>: a loaded deal whose close date is after the period ends, or whose created date + the average sales cycle is after the period ends. These are left out of usable pipeline.</li>
+          <li><strong>Slippage what-if</strong>: pipeline left = usable pipeline x (1 - the push out percent). With deals loaded this is done stage by stage, with a stage's own percent when you typed one, and the weighted pipeline, expected landing and new deals are worked out again from what is left. The percent is your own assumption.</li>
+          <li><strong>Next period</strong>: it starts the day after this period ends and runs the days in a full period. Its starting pipeline is the loaded deals that cannot close in this period and have a close date inside it. Coverage at the start = starting pipeline / the next period's target. Weighted = the sum of each deal x its stage's win rate.</li>
           <li><strong>Deals to check</strong>: a close date before the as of date, no close date, or no amount. These stay in usable pipeline. A deal with no amount counts as zero.</li>
           <li><strong>By owner</strong>: coverage = the owner's usable pipeline / what the owner still has to close. Expected gap = what the owner still has to close - the owner's weighted pipeline.</li>
         </ul>
@@ -351,6 +449,8 @@
           <li>There are no benchmarks in it. Every rate is one you type. The example's numbers are made up.</li>
           <li>One win rate and one cycle length stand in for every deal. Large deals, new segments and renewals often behave differently.</li>
           <li>The created date rule is blunt. A deal created last week can still close this period, and the tool will set it aside anyway.</li>
+          <li>The push out percent is spread evenly over a stage's usable pipeline. Real slippage comes deal by deal. The by owner table and the chart do not use it.</li>
+          <li>The next period is counted in days, not calendar months, and only holds deals already in the file. Pipeline you expect to push out is not added to it, and neither is a deal with no close date inside it.</li>
           <li>A row in a stage named closed, won or lost is left out. A row with an amount or a date that cannot be read is counted and skipped.</li>
           <li>The by owner table only knows owners who have an open deal in the file, and it does not know what each owner has already closed.</li>
           <li>Nothing is saved. Close or reload the page and the numbers and deals are gone, unless you copied a link or downloaded a file.</li>
