@@ -355,3 +355,180 @@ test("day distances are written in plain words", () => {
   assert.equal(R.dayDistance(-1, F), "1 day ago");
   assert.equal(R.dayDistance(-16, F), "16 days ago");
 });
+
+// The slippage what-if and the next period, in words.
+const END = AS_OF + 44;
+const dealAt = (changes) => Object.assign({ row: 2, amount: 100000, stage: "Proposal", owner: "Avery", closeDay: AS_OF + 20, createdDay: AS_OF - 60 }, changes);
+const withDeals = (deals, extra, inputs) =>
+  C.calculate(Object.assign({}, base, inputs), Object.assign({ deals, stageRates: new Map(), stageSlips: new Map(), ownerTargets: new Map(), hasOwner: false, hasClose: true }, extra));
+const exampleWithAll = () =>
+  C.calculate(
+    Object.assign({}, e, { asOfDay: D.parseDate(e.asOf, false) }),
+    { deals: read.deals, stageRates: new Map(e.stageRates), stageSlips: new Map(), ownerTargets: new Map(), hasOwner: true, hasClose: true }
+  );
+
+test("with no push out percent the what-if has no rows, no note and no heading", () => {
+  const r = quick();
+  assert.deepEqual(R.slipRows(r, "USD", F), []);
+  assert.equal(R.slipNote(r, "USD", F), "");
+  assert.equal(R.slipHeading(r, F), "");
+});
+
+test("the what-if rows put the answer as it stands beside the answer with slippage", () => {
+  const rows = R.slipRows(quick({ slip: 20 }), "USD", F);
+  assert.deepEqual(rows.map((row) => [row.label, row.before, row.after]), [
+    ["The short answer", "Short by $320,000. You need 52 more deals created by Feb 19, 2027.", "Short by $380,000. You need 61 more deals created by Feb 19, 2027."],
+    ["Pipeline pushed out of the period", "$0", "$240,000 (20%)"],
+    ["Open pipeline", "$1,200,000", "$960,000"],
+    ["Coverage you have", "1.9x", "1.5x"],
+    ["Weighted pipeline", "$300,000", "$240,000"],
+    ["Expected landing", "$680,000", "$620,000"],
+    ["Short of target by", "$320,000", "$380,000"],
+    ["New pipeline needed", "$1,280,000", "$1,520,000"],
+    ["New deals needed", "52", "61"],
+  ]);
+  assert.deepEqual(rows.map((row) => [row.beforeValue, row.afterValue]), [["", ""], [0, 240000], [1200000, 960000], [1.94, 1.55], [300000, 240000], [680000, 620000], [320000, 380000], [1280000, 1520000], [52, 61]]);
+});
+
+test("the what-if says so when slippage turns on pace into short", () => {
+  const rows = R.slipRows(quick({ open: 2600000, slip: 10 }), "USD", F);
+  assert.equal(rows[0].before, "On pace. Expected landing is $1,030,000, which is $30,000 over the target.");
+  assert.equal(rows[0].after, "Short by $35,000. You need 6 more deals created by Feb 19, 2027.");
+  assert.equal(rows[6].before, "$0 (over by $30,000)");
+  assert.equal(rows[6].after, "$35,000");
+});
+
+test("the what-if rows say what is missing, and cope with a met target and a zero win rate", () => {
+  const noRate = R.slipRows(quick({ winRate: null, slip: 20 }), "USD", F);
+  assert.equal(noRate[4].after, "Needs more inputs");
+  assert.equal(noRate[8].after, "Needs more inputs");
+  const noOpen = R.slipRows(quick({ open: null, slip: 20 }), "USD", F);
+  assert.equal(noOpen[1].after, "Needs more inputs");
+  assert.equal(noOpen[1].afterValue, "");
+  const met = R.slipRows(quick({ closed: 1200000, slip: 20 }), "USD", F);
+  assert.equal(met[0].after, "Target already met. Closed won is $200,000 over the target.");
+  assert.equal(met[3].after, "Not needed, target met");
+  const zero = R.slipRows(quick({ winRate: 0, slip: 20 }), "USD", F);
+  assert.equal(zero[7].after, "No amount is enough at a 0% win rate");
+});
+
+test("the what-if note says whose number it is, in each currency", () => {
+  assert.equal(
+    R.slipNote(quick({ slip: 12.5 }), "EUR", F),
+    "Your own assumption: 12.5% of open pipeline, by amount, pushes out of this period. That is \u20ac150,000. It is a what-if, not a measured rate, and it is not part of the short answer above."
+  );
+  assert.equal(R.slipHeading(quick({ slip: 12.5 }), F), "With 12.5% pushed out");
+  assert.match(R.slipNote(quick({ open: null, slip: 20 }), "USD", F), /pushes out of this period\. It is a what-if/);
+});
+
+test("the what-if note and heading name the stage percents when a stage has its own", () => {
+  const own = withDeals([dealAt({ stage: "A" }), dealAt({ stage: "B" })], { stageSlips: new Map([["A", 50]]) }, { slip: 10 });
+  assert.equal(R.slipHeading(own, F), "With your stage percents pushed out");
+  assert.match(R.slipNote(own, "USD", F), /^Your own assumption: each stage loses the push out percent you typed for it, and 10% for a stage left blank\. That is \$60,000\./);
+  assert.equal(R.slipRows(own, "USD", F)[1].after, "$60,000 (30% overall, by stage)");
+  const only = withDeals([dealAt({ stage: "A" }), dealAt({ stage: "B" })], { stageSlips: new Map([["A", 50]]) });
+  assert.match(R.slipNote(only, "USD", F), /^Your own assumption: each stage loses the push out percent you typed for it\. That is \$50,000\./);
+});
+
+test("the Markdown summary and the CSV rows have no what-if and no next period unless they are asked for", () => {
+  const summary = R.buildSummary(exampleResult(), "USD", F);
+  assert.doesNotMatch(summary, /What if|Next period|pushed out/);
+  const rows = R.buildCsvRows(exampleResult(), "USD", F);
+  assert.ok(rows.every((row) => !/Slippage|Next period/.test(row[0])));
+});
+
+test("the Markdown summary for the example has the what-if after the main table and the next period after the timing note", () => {
+  const summary = R.buildSummary(exampleWithAll(), "USD", F);
+  const order = ["| Measure | Value |", "### What if some pipeline pushes out", "| Measure | As it stands | With 20% pushed out |", "### Weighted pipeline by stage", "### Pipeline that cannot close in time", "### Next period, from the same deals", "### Deals to check", "### By owner"];
+  order.reduce((from, text) => {
+    const at = summary.indexOf(text, from);
+    assert.ok(at >= from && at !== -1, text);
+    return at;
+  }, 0);
+  assert.ok(summary.includes("| Expected landing | $778,050 | $698,440 |"));
+  assert.ok(summary.includes("| New deals needed | 26 | 35 |"));
+  assert.ok(summary.includes("| Negotiation | $304,000 | $60,800 (20%) | $243,200 | $109,440 |"));
+  assert.ok(summary.includes("| Coverage at the start (starting pipeline / target) | 0.2x |"));
+  assert.ok(summary.includes("| Weighted starting pipeline (by stage) | $31,100 |"));
+  assert.ok(summary.includes("| Discovery | 3 | $117,000 | 10% | $11,700 |"));
+});
+
+test("the Markdown summary for quick numbers has the what-if and no stage table", () => {
+  const summary = R.buildSummary(quick({ slip: 20, periodDays: 90, nextTarget: 5 }), "USD", F);
+  assert.ok(summary.includes("### What if some pipeline pushes out"));
+  assert.ok(summary.includes("| Open pipeline | $1,200,000 | $960,000 |"));
+  assert.doesNotMatch(summary, /\| Stage \||Next period/);
+});
+
+test("a hostile stage name is escaped in the what-if and next period tables of the Markdown summary", () => {
+  const hostile = "<img src=x onerror=alert(1)>|[x](javascript:alert(2))\n# Heading";
+  const r = withDeals([dealAt({ stage: hostile }), dealAt({ stage: hostile, closeDay: END + 5 })], {}, { slip: 20, periodDays: 90, nextTarget: 400000 });
+  const summary = R.buildSummary(r, "USD", F);
+  assert.doesNotMatch(summary, /<img|\n# Heading|[^\\]\|\[x\]/);
+  const escaped = "&lt;img src=x onerror=alert(1)&gt;\\|\\[x\\](javascript:alert(2)) \\# Heading";
+  assert.ok(summary.includes("| " + escaped + " | $100,000 | $20,000 (20%) | $80,000 | $20,000 |"));
+  assert.ok(summary.includes("| " + escaped + " | 1 | $100,000 | 25% | $25,000 |"));
+});
+
+test("the CSV rows for the what-if hold numbers side by side, and for the next period one row for each figure and stage", () => {
+  const rows = R.buildCsvRows(exampleWithAll(), "USD", F);
+  rows.forEach((row) => assert.equal(row.length, R.CSV_HEADERS.length));
+  const find = (section, item) => rows.find((row) => row[0] === section && row[1] === item);
+  assert.equal(find("Slippage what-if", "Push out percent, your own assumption")[2], 20);
+  assert.equal(find("Slippage what-if, as it stands", "New deals needed")[2], 26);
+  assert.equal(find("Slippage what-if, with pipeline pushed out", "New deals needed")[2], 35);
+  assert.equal(find("Slippage what-if, with pipeline pushed out", "The short answer")[2], "Short by $301,560. You need 35 more deals created by Feb 19, 2027.");
+  assert.deepEqual(find("Slippage percent by stage", "Proposal").slice(2, 4), [20, ""]);
+  assert.deepEqual(find("Slippage by stage, amount pushed out", "Proposal"), ["Slippage by stage, amount pushed out", "Proposal", 79000, "", 395000, 316000, 25, 79000, "", "", ""]);
+  assert.equal(find("Next period", "Next period starts")[2], "2027-04-01");
+  assert.equal(find("Next period", "Next period ends")[2], "2027-06-29");
+  assert.equal(find("Next period", "Starting pipeline")[2], 225000);
+  assert.equal(find("Next period", "Coverage at the start (starting pipeline / target)")[2], 0.2);
+  assert.equal(find("Next period", "Weighted starting pipeline (by stage)")[2], 31100);
+  assert.deepEqual(find("Next period", "Cannot close in this period, with no close date in the next one").slice(2, 4), [0, 0]);
+  assert.deepEqual(find("Next period stage", "Qualified"), ["Next period stage", "Qualified", "", 2, 76000, "", 15, 11400, "", "", ""]);
+});
+
+test("a hostile stage name in the what-if and next period rows is neutralized when the CSV is written", () => {
+  const r = withDeals([dealAt({ stage: "=1+1" }), dealAt({ stage: "@SUM(A1)", closeDay: END + 5 })], {}, { slip: 20, periodDays: 90 });
+  const text = Csv.serialize(R.buildCsvRows(r, "USD", F));
+  assert.ok(text.includes("Slippage percent by stage,'=1+1,20"));
+  assert.ok(text.includes("Next period stage,'@SUM(A1),,1,100000"));
+  text.split("\r\n").forEach((line) => assert.doesNotMatch(line, /(^|,)"?[=+@]/, line));
+});
+
+test("the next period note says what is needed, what starts it and what is left out", () => {
+  assert.equal(R.nextNote(quick({ periodDays: 90 }), "USD", F), "");
+  assert.equal(R.nextNote(withDeals([dealAt()]), "USD", F), "Type the days in a full period to see what the next period starts with.");
+  assert.equal(
+    R.nextNote(withDeals([dealAt()], {}, { daysLeft: null, periodDays: 90 }), "USD", F),
+    "Type the days left in the period and the days in a full period to see what the next period starts with."
+  );
+  assert.equal(
+    R.nextNote(withDeals([dealAt()], {}, { periodDays: 90 }), "USD", F),
+    "The next period runs from Apr 1, 2027 to Jun 29, 2027. No loaded deal that cannot close in this period has a close date inside it."
+  );
+  assert.equal(
+    R.nextNote(withDeals([dealAt({ closeDay: END + 1 }), dealAt({ closeDay: END + 200, amount: 5000 })], {}, { periodDays: 30 }), "GBP", F),
+    "The next period runs from Apr 1, 2027 to Apr 30, 2027. 1 deal worth \u00a3100,000 cannot close in this period and has a close date inside it. That is its starting pipeline. " +
+      "1 more deal worth \u00a35,000 cannot close in this period and has no close date inside the next one, so it is left out."
+  );
+});
+
+test("the next period rows ask for a target, and say when the weighted amount is not known", () => {
+  assert.deepEqual(R.nextRows(quick({ periodDays: 90 }), "USD", F), []);
+  const r = withDeals([dealAt({ closeDay: END + 1 })], {}, { periodDays: 90, winRate: null });
+  const rows = R.nextRows(r, "USD", F);
+  assert.deepEqual(rows.map((row) => [row.label, row.text, row.value]), [
+    ["Next period starts", "Apr 1, 2027", "2027-04-01"],
+    ["Next period ends", "Jun 29, 2027", "2027-06-29"],
+    ["Starting pipeline", "$100,000 in 1 deal", 100000],
+    ["Target for the next period", "Type a target for the next period", ""],
+    ["Coverage at the start (starting pipeline / target)", "Type a target for the next period", ""],
+    ["Coverage you need (1 / win rate)", "Needs more inputs", ""],
+    ["Weighted starting pipeline (by stage)", "Needs more inputs", ""],
+  ]);
+  const zero = R.nextRows(withDeals([dealAt({ closeDay: END + 1 })], {}, { periodDays: 90, nextTarget: 0 }), "USD", F);
+  assert.equal(zero[3].text, "$0");
+  assert.equal(zero[4].text, "Needs more inputs");
+});

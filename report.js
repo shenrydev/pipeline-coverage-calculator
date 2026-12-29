@@ -231,6 +231,167 @@
     return "Left out of usable pipeline: " + parts.join(", and ") + ".";
   }
 
+  // A copy of the result with the slippage what-if's figures in place of
+  // the ones as they stand, so the same words can describe both.
+  function withSlip(result) {
+    var copy = {};
+    Object.keys(result).forEach(function (key) {
+      copy[key] = result[key];
+    });
+    ["usable", "usableCoverage", "weighted", "landing", "shortfall", "surplus", "short", "newPipeline", "newDeals"].forEach(function (key) {
+      copy[key] = result.slip[key];
+    });
+    return copy;
+  }
+
+  // The words for the size of the assumption: "20%", or the blend when
+  // stages have their own rates.
+  function slipLabel(result, F) {
+    var slip = result.slip;
+    if (!slip.byStage) return F.percent(slip.rate);
+    return slip.pushedShare === null ? "stage rates" : F.percent(slip.pushedShare) + " overall, by stage";
+  }
+
+  // Says whose number the slippage is. Empty when no slippage is set.
+  function slipNote(result, currency, F) {
+    var slip = result.slip;
+    if (!slip) return "";
+    var amount = slip.pushed === null ? "" : " That is " + F.money(slip.pushed, currency) + ".";
+    var start = slip.byStage
+      ? "Your own assumption: each stage loses the push out percent you typed for it"
+      : "Your own assumption: " + F.percent(slip.rate) + " of " + (result.mode === "deals" ? "usable" : "open") + " pipeline, by amount, pushes out of this period";
+    return (
+      start + (slip.byStage && slip.rate !== null && slip.rate > 0 ? ", and " + F.percent(slip.rate) + " for a stage left blank." : ".") +
+      amount + " It is a what-if, not a measured rate, and it is not part of the short answer above."
+    );
+  }
+
+  // The slippage what-if, side by side: { label, before, after, beforeValue,
+  // afterValue }. The values are plain numbers for the CSV download. Empty
+  // when no slippage is set.
+  function slipRows(result, currency, F) {
+    if (!result.slip) return [];
+    var after = withSlip(result);
+    var money = function (value) {
+      return value === null ? NEEDS_MORE : F.money(value, currency);
+    };
+    var num = function (value) {
+      return value === null || value === undefined ? "" : Math.round(value * 100) / 100;
+    };
+    var deals = result.mode === "deals";
+    var rows = [];
+    function row(label, text, value) {
+      rows.push({ label: label, before: text(result), after: text(after), beforeValue: value ? value(result) : "", afterValue: value ? value(after) : "" });
+    }
+    row("The short answer", function (r) {
+      return verdict(r, currency, F);
+    });
+    rows.push({
+      label: "Pipeline pushed out of the period",
+      before: money(0),
+      after: result.slip.pushed === null ? NEEDS_MORE : money(result.slip.pushed) + " (" + slipLabel(result, F) + ")",
+      beforeValue: 0,
+      afterValue: num(result.slip.pushed),
+    });
+    row(deals ? "Usable pipeline" : "Open pipeline", function (r) {
+      return money(r.usable);
+    }, function (r) {
+      return num(r.usable);
+    });
+    row("Coverage you have", function (r) {
+      return r.met ? "Not needed, target met" : r.usableCoverage === null ? NEEDS_MORE : F.ratio(r.usableCoverage);
+    }, function (r) {
+      return num(r.usableCoverage);
+    });
+    row("Weighted pipeline", function (r) {
+      return money(r.weighted);
+    }, function (r) {
+      return num(r.weighted);
+    });
+    row("Expected landing", function (r) {
+      return money(r.landing);
+    }, function (r) {
+      return num(r.landing);
+    });
+    row("Short of target by", function (r) {
+      return r.shortfall === null ? NEEDS_MORE : r.surplus > 0 ? money(0) + " (over by " + money(r.surplus) + ")" : money(r.shortfall);
+    }, function (r) {
+      return num(r.shortfall);
+    });
+    row("New pipeline needed", function (r) {
+      return r.short && r.zeroWinRate ? "No amount is enough at a 0% win rate" : money(r.newPipeline);
+    }, function (r) {
+      return num(r.newPipeline);
+    });
+    row("New deals needed", function (r) {
+      return r.newDeals === null ? NEEDS_MORE : F.count(r.newDeals);
+    }, function (r) {
+      return num(r.newDeals);
+    });
+    return rows;
+  }
+
+  // The heading of the column that holds the what-if.
+  function slipHeading(result, F) {
+    if (!result.slip) return "";
+    return result.slip.byStage ? "With your stage percents pushed out" : "With " + F.percent(result.slip.rate) + " pushed out";
+  }
+
+  // What the next period view says before its table, or instead of it.
+  function nextNote(result, currency, F) {
+    if (result.mode !== "deals") return "";
+    var next = result.next;
+    if (!next)
+      return result.periodEndDay === null
+        ? "Type the days left in the period and the days in a full period to see what the next period starts with."
+        : "Type the days in a full period to see what the next period starts with.";
+    var text =
+      "The next period runs from " + F.date(next.startDay) + " to " + F.date(next.endDay) + ". " +
+      (next.count === 0
+        ? "No loaded deal that cannot close in this period has a close date inside it."
+        : F.plural(next.count, "deal", "deals") + " worth " + F.money(next.amount, currency) + " cannot close in this period and " +
+          (next.count === 1 ? "has" : "have") + " a close date inside it. That is its starting pipeline.");
+    if (next.beyond.count > 0)
+      text +=
+        " " + F.plural(next.beyond.count, "more deal", "more deals") + " worth " + F.money(next.beyond.amount, currency) +
+        " cannot close in this period and " + (next.beyond.count === 1 ? "has" : "have") + " no close date inside the next one, so " +
+        (next.beyond.count === 1 ? "it is" : "they are") + " left out.";
+    return text;
+  }
+
+  // The rows of the next period table: { label, text, value }. Empty when
+  // the next period is not known.
+  function nextRows(result, currency, F) {
+    var next = result.next;
+    if (!next) return [];
+    var money = function (value) {
+      return value === null ? NEEDS_MORE : F.money(value, currency);
+    };
+    var num = function (value) {
+      return value === null ? "" : Math.round(value * 100) / 100;
+    };
+    var rows = [];
+    function row(label, text, value) {
+      rows.push({ label: label, text: text, value: value });
+    }
+    row("Next period starts", F.date(next.startDay), F.isoDate(next.startDay));
+    row("Next period ends", F.date(next.endDay), F.isoDate(next.endDay));
+    row("Starting pipeline", money(next.amount) + " in " + F.plural(next.count, "deal", "deals"), num(next.amount));
+    row("Target for the next period", next.target === null ? "Type a target for the next period" : money(next.target), num(next.target));
+    row(
+      "Coverage at the start (starting pipeline / target)",
+      next.coverage === null ? (next.target === null ? "Type a target for the next period" : NEEDS_MORE) : F.ratio(next.coverage),
+      num(next.coverage)
+    );
+    row(
+      "Coverage you need (1 / win rate)",
+      result.zeroWinRate ? "No amount is enough at a 0% win rate" : result.neededCoverage === null ? NEEDS_MORE : F.ratio(result.neededCoverage),
+      num(result.neededCoverage)
+    );
+    row("Weighted starting pipeline (by stage)", money(next.weighted), num(next.weighted));
+    return rows;
+  }
+
   // The Markdown summary.
   function buildSummary(result, currency, F) {
     var money = function (value) {
@@ -246,6 +407,22 @@
     });
     lines.push("", coverageNote(result, F));
 
+    if (result.slip) {
+      lines.push("", "### What if some pipeline pushes out", "", slipNote(result, currency, F), "", "| Measure | As it stands | " + esc(slipHeading(result, F)) + " |", "| --- | --- | --- |");
+      slipRows(result, currency, F).forEach(function (row) {
+        lines.push("| " + esc(row.label) + " | " + esc(row.before) + " | " + esc(row.after) + " |");
+      });
+      if (result.mode === "deals") {
+        lines.push("", "| Stage | Usable pipeline | Pushed out | Left in the period | Weighted |", "| --- | --- | --- | --- | --- |");
+        result.slip.stages.forEach(function (stage) {
+          lines.push(
+            "| " + esc(stage.name) + " | " + money(stage.usableAmount) + " | " + money(stage.pushed) + " (" + F.percent(stage.slipRate) + ") | " +
+              money(stage.usableAfter) + " | " + money(stage.weightedAfter) + " |"
+          );
+        });
+      }
+    }
+
     if (result.mode === "deals") {
       lines.push("", "### Weighted pipeline by stage", "", "| Stage | Deals | Open pipeline | Usable pipeline | Win rate | Weighted |", "| --- | --- | --- | --- | --- | --- |");
       result.stages.forEach(function (stage) {
@@ -255,6 +432,22 @@
         );
       });
       lines.push("", "### Pipeline that cannot close in time", "", lateNote(result, currency, F));
+
+      if (result.next) {
+        lines.push("", "### Next period, from the same deals", "", nextNote(result, currency, F), "", "| Measure | Value |", "| --- | --- |");
+        nextRows(result, currency, F).forEach(function (row) {
+          lines.push("| " + esc(row.label) + " | " + esc(row.text) + " |");
+        });
+        if (result.next.stages.length > 0) {
+          lines.push("", "| Stage | Deals | Starting pipeline | Win rate | Weighted |", "| --- | --- | --- | --- | --- |");
+          result.next.stages.forEach(function (stage) {
+            lines.push(
+              "| " + esc(stage.name) + " | " + F.count(stage.count) + " | " + money(stage.amount) + " | " +
+                (stage.rate === null ? NEEDS_MORE : F.percent(stage.rate)) + " | " + money(stage.weighted) + " |"
+            );
+          });
+        }
+      }
 
       lines.push("", "### Deals to check", "");
       var flags = result.flags;
@@ -305,6 +498,27 @@
     measures(result, currency, F).forEach(function (row) {
       pad(["Summary", row.label, row.value]);
     });
+    if (result.slip) {
+      pad(["Slippage what-if", "Push out percent, your own assumption", num(result.slip.byStage ? result.slip.pushedShare : result.slip.rate)]);
+      slipRows(result, currency, F).forEach(function (row) {
+        pad(["Slippage what-if, as it stands", row.label, row.beforeValue === "" ? row.before : row.beforeValue]);
+        pad(["Slippage what-if, with pipeline pushed out", row.label, row.afterValue === "" ? row.after : row.afterValue]);
+      });
+      if (result.mode === "deals")
+        result.slip.stages.forEach(function (stage) {
+          pad(["Slippage percent by stage", stage.name, num(stage.slipRate)]);
+          pad(["Slippage by stage, amount pushed out", stage.name, num(stage.pushed), "", num(stage.usableAmount), num(stage.usableAfter), num(stage.rate), num(stage.weightedAfter)]);
+        });
+    }
+    if (result.next) {
+      nextRows(result, currency, F).forEach(function (row) {
+        pad(["Next period", row.label, row.value]);
+      });
+      pad(["Next period", "Cannot close in this period, with no close date in the next one", num(result.next.beyond.amount), result.next.beyond.count]);
+      result.next.stages.forEach(function (stage) {
+        pad(["Next period stage", stage.name, "", stage.count, num(stage.amount), "", num(stage.rate), num(stage.weighted)]);
+      });
+    }
     if (result.mode === "deals") {
       pad(["Cannot close in time", "Close date after the period ends", num(result.late.afterEnd.amount), result.late.afterEnd.count]);
       pad(["Cannot close in time", "Created too recently to close in an average cycle", num(result.late.tooNew.amount), result.late.tooNew.count]);
@@ -335,6 +549,11 @@
     chartRows: chartRows,
     reasonText: reasonText,
     lateNote: lateNote,
+    slipNote: slipNote,
+    slipRows: slipRows,
+    slipHeading: slipHeading,
+    nextNote: nextNote,
+    nextRows: nextRows,
     buildSummary: buildSummary,
     buildCsvRows: buildCsvRows,
   };
