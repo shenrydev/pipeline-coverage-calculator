@@ -13,6 +13,11 @@
     cycleDays: 40,
     daysLeft: 44,
     avgDeal: 35000,
+    // A made-up push out percent, the days in this made-up period, and a
+    // made-up target for the next one.
+    slip: 20,
+    periodDays: 90,
+    nextTarget: 1100000,
     // Example win rates for each stage, in percent. They are made up. Replace
     // them with your own.
     stageRates: [

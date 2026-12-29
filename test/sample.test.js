@@ -107,3 +107,58 @@ test("the example's quick numbers are whole and in range", () => {
   assert.match(e.asOf, /^\d{4}-\d{2}-\d{2}$/);
   for (const key of ["target", "closed", "winRate", "cycleDays", "daysLeft", "avgDeal"]) assert.ok(Number.isInteger(e[key]) && e[key] > 0, key);
 });
+
+function runAll() {
+  return C.calculate(
+    Object.assign({}, e, { asOfDay: D.parseDate(e.asOf, false) }),
+    { deals: read.deals, stageRates: new Map(e.stageRates), stageSlips: new Map(), ownerTargets: new Map(), hasOwner: read.has.owner, hasClose: read.has.close }
+  );
+}
+
+test("the example's what-if and next period numbers are whole, made up and in range", () => {
+  assert.equal(e.slip, 20);
+  assert.equal(e.periodDays, 90);
+  assert.equal(e.nextTarget, 1100000);
+});
+
+test("the example's slippage what-if gives the figures the README gives", () => {
+  const r = runAll();
+  assert.equal(r.shortfall, 221950);
+  assert.equal(r.newDeals, 26);
+  assert.equal(r.slip.pushed, 248800);
+  assert.equal(r.slip.usable, 995200);
+  assert.equal(F.ratio(r.slip.usableCoverage), "1.6x");
+  assert.equal(r.slip.weighted, 318440);
+  assert.equal(r.slip.landing, 698440);
+  assert.equal(r.slip.shortfall, 301560);
+  assert.equal(r.slip.newPipeline, 1206240);
+  assert.equal(r.slip.newDeals, 35);
+  assert.deepEqual(r.slip.stages.map((stage) => [stage.name, stage.pushed, stage.usableAfter, stage.weightedAfter]), [
+    ["Discovery", 26800, 107200, 10720],
+    ["Qualified", 50400, 201600, 30240],
+    ["Proposal", 79000, 316000, 79000],
+    ["Negotiation", 60800, 243200, 109440],
+    ["Contract sent", 31800, 127200, 89040],
+  ]);
+  assert.equal(r.slip.stages.reduce((sum, stage) => sum + stage.pushed, 0), r.slip.pushed);
+});
+
+test("the example's next period gives the figures the README gives", () => {
+  const n = runAll().next;
+  assert.equal(F.isoDate(n.startDay), "2027-04-01");
+  assert.equal(F.isoDate(n.endDay), "2027-06-29");
+  assert.equal(n.count, 6);
+  assert.equal(n.amount, 225000);
+  assert.equal(n.weighted, 31100);
+  assert.equal(F.ratio(n.coverage), "0.2x");
+  assert.deepEqual(n.beyond, { count: 0, amount: 0 });
+  assert.deepEqual(n.stages.map((stage) => [stage.name, stage.count, stage.amount, stage.weighted]), [
+    ["Discovery", 3, 117000, 11700],
+    ["Qualified", 2, 76000, 11400],
+    ["Proposal", 1, 32000, 8000],
+  ]);
+});
+
+test("the example's first quarter of 2027 is 90 days long", () => {
+  assert.equal(F.dayNumber(2027, 3, 31) - F.dayNumber(2027, 1, 1) + 1, e.periodDays);
+});
