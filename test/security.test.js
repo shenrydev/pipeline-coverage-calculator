@@ -1025,7 +1025,8 @@ const readme = read("README.md");
 const TOOLS = [
   "speed-to-lead-calculator", "crm-dedupe-auditor", "rev-share-payout-calculator", "dedupe-cli", "gtm-agent-skills",
   "gtm-mcp-server", "revops-plugin", "awesome-gtm-engineering", "agent-guardrail-starter", "gtm-systems-scorecard",
-  "icp-account-scorer", "reverse-funnel-calculator",
+  "icp-account-scorer", "reverse-funnel-calculator", "account-research-brief", "call-transcript-to-crm-notes",
+  "sales-capacity-planner", "cac-payback-ltv-calculator",
 ];
 
 test("the README lists the other tools in the series and links only known places", () => {
