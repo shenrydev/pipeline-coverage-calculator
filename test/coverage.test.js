@@ -902,3 +902,77 @@ test("group names that match built-in property names are kept as plain names, an
   assert.equal(noMap.groups[0].target, null);
   assert.equal(grouped([deal({ group: "West" })], { groupLabel: 7 }).groupLabel, "Group");
 });
+
+// Coverage needed, worked backwards from the person's own win rate.
+test("the pipeline needed is the gap divided by the win rate, set beside the pipeline there is", () => {
+  const r = C.calculate(base, null);
+  assert.deepEqual(r.needed.overall, { rate: 25, pipeline: 2480000, coverage: 4, have: 1200000, haveCoverage: 1200000 / 620000, difference: -1280000 });
+  assert.equal(r.needed.byStage, null);
+  // It is the same figure the tool already gave as a multiple.
+  assert.equal(r.needed.overall.coverage, r.neededCoverage);
+  near(r.needed.overall.pipeline / r.remaining, r.neededCoverage);
+});
+
+for (const [winRate, pipeline, coverage] of [
+  [50, 1240000, 2],
+  [100, 620000, 1],
+  [20, 3100000, 5],
+  [12.5, 4960000, 8],
+]) {
+  test(`at a ${winRate}% win rate a gap of 620,000 takes ${pipeline} of open pipeline, which is ${coverage}x`, () => {
+    const r = C.calculate(Object.assign({}, base, { winRate }), null);
+    near(r.needed.overall.pipeline, pipeline);
+    near(r.needed.overall.coverage, coverage);
+  });
+}
+
+test("the pipeline needed says nothing it does not know: no target, no win rate, a zero win rate, no open pipeline", () => {
+  assert.equal(C.calculate(Object.assign({}, base, { target: null }), null).needed.overall, null);
+  assert.equal(C.calculate(Object.assign({}, base, { winRate: null }), null).needed.overall, null);
+  const zero = C.calculate(Object.assign({}, base, { winRate: 0 }), null).needed.overall;
+  assert.deepEqual([zero.rate, zero.pipeline, zero.coverage, zero.difference], [0, null, null, null]);
+  const noOpen = C.calculate(Object.assign({}, base, { open: null }), null).needed.overall;
+  assert.deepEqual([noOpen.pipeline, noOpen.have, noOpen.haveCoverage, noOpen.difference], [2480000, null, null, null]);
+  assert.deepEqual(C.calculate({}, null).needed, { overall: null, byStage: null });
+});
+
+test("when the target is met no pipeline is needed, and more pipeline than needed shows as a difference above zero", () => {
+  const met = C.calculate(Object.assign({}, base, { closed: 1200000 }), null).needed.overall;
+  assert.equal(met.pipeline, 0);
+  assert.equal(met.haveCoverage, null);
+  assert.equal(met.difference, 1200000);
+  const plenty = C.calculate(Object.assign({}, base, { open: 4000000 }), null).needed.overall;
+  assert.equal(plenty.difference, 1520000);
+});
+
+test("with a stage rate typed, the pipeline needed is also worked from the blended rate of the usable pipeline", () => {
+  const r = withDeals(
+    [deal({ stage: "Early", amount: 300000 }), deal({ stage: "Late", amount: 100000 }), deal({ stage: "Late", amount: 500000, closeDay: END + 9 })],
+    { stageRates: new Map([["Early", 10], ["Late", 70]]) }
+  );
+  // Usable is 400,000 and weighted is 30,000 + 70,000: a blended 25%.
+  assert.equal(r.usable, 400000);
+  assert.equal(r.weighted, 100000);
+  assert.deepEqual(r.needed.byStage, { rate: 25, pipeline: 2480000, coverage: 4, have: 400000, haveCoverage: 400000 / 620000, difference: -2080000, weighted: 100000 });
+  // The difference at the blended rate is the shortfall divided by that rate.
+  near(-r.needed.byStage.difference * (r.weighted / r.usable), r.shortfall);
+});
+
+test("the stage version needs a typed stage rate, a known weighted pipeline and some usable pipeline", () => {
+  assert.equal(withDeals([deal()]).needed.byStage, null);
+  assert.equal(withDeals([deal(), deal({ stage: "Other" })], { stageRates: new Map([["Proposal", 50]]) }, { winRate: null }).needed.byStage, null);
+  assert.equal(withDeals([deal({ closeDay: END + 1 })], { stageRates: new Map([["Proposal", 50]]) }).needed.byStage, null);
+  const allZero = withDeals([deal()], { stageRates: new Map([["Proposal", 0]]) }).needed.byStage;
+  assert.deepEqual([allZero.rate, allZero.pipeline, allZero.coverage, allZero.difference], [0, null, null, null]);
+  // Every stage typed and no overall rate: the stage version stands on its own.
+  const only = withDeals([deal()], { stageRates: new Map([["Proposal", 50]]) }, { winRate: null }).needed;
+  assert.equal(only.overall, null);
+  assert.equal(only.byStage.pipeline, 1240000);
+  assert.equal(only.byStage.coverage, 2);
+});
+
+test("the overall version beside deals uses usable pipeline, not the total", () => {
+  const r = withDeals([deal(), deal({ amount: 500000, closeDay: END + 9 })]);
+  assert.equal(r.needed.overall.have, 100000);
+  assert.equal(r.needed.overall.pipeline, 2480000);
+});

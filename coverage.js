@@ -101,6 +101,28 @@
     return out;
   }
 
+  // The open pipeline it takes to close a gap, worked backwards from a win
+  // rate, set beside the pipeline there is. `fraction` is the win rate as a
+  // share from 0 to 1. Null when the gap or the rate is not known.
+  function backwards(gap, fraction, have) {
+    if (gap === null || fraction === null) return null;
+    var out = {
+      rate: fraction * 100,
+      pipeline: null,
+      coverage: null,
+      have: have,
+      haveCoverage: have !== null && gap > 0 ? have / gap : null,
+      // The pipeline there is less the pipeline needed. Below zero is short.
+      difference: null,
+    };
+    if (fraction > 0) {
+      out.pipeline = gap / fraction;
+      out.coverage = 1 / fraction;
+      if (have !== null) out.difference = have - out.pipeline;
+    }
+    return out;
+  }
+
   // inputs: { target, closed, open, winRate, cycleDays, daysLeft, avgDeal, asOfDay,
   //           slip, periodDays, nextTarget }
   //   winRate is a percent from 0 to 100. asOfDay is a day number.
@@ -457,6 +479,25 @@
     // The coverage this team needs is one divided by its own win rate.
     result.neededCoverage = rate !== null && rate > 0 ? 1 / rate : null;
     result.zeroWinRate = rate === 0;
+
+    // The same question asked as an amount: how much open pipeline closes
+    // the gap. Once from the overall win rate, and once more from the stage
+    // rates when at least one is typed. The stage version uses the blended
+    // rate of the usable pipeline, its weighted amount over its amount, so
+    // it assumes more pipeline would sit in the same mix of stages.
+    var typedStage = result.stages.some(function (stage) {
+      return stage.rateIsOwn;
+    });
+    result.needed = {
+      overall: backwards(remaining, rate, usable),
+      byStage: typedStage && weighted !== null && usable > 0 ? backwards(remaining, weighted / usable, usable) : null,
+    };
+    if (result.needed.byStage) {
+      result.needed.byStage.weighted = weighted;
+      // Written this way round so that no rounded rate sits in the middle.
+      if (weighted > 0) result.needed.byStage.pipeline = (remaining * usable) / weighted;
+      if (weighted > 0) result.needed.byStage.difference = usable - result.needed.byStage.pipeline;
+    }
 
     var base = outcome(weighted, closedSoFar, target, hasTarget, rate, avgDeal);
     Object.keys(base).forEach(function (key) {
