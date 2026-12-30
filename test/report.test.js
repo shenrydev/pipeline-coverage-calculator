@@ -287,7 +287,7 @@ for (const [name, value, expected] of [
   ["a heading", "# Big", "\\# Big"],
   ["a line break", "one\ntwo\r\nthree", "one two three"],
   ["emphasis", "*a* _b_ ~c~ `d`", "\\*a\\* \\_b\\_ \\~c\\~ \\`d\\`"],
-  ["a mail address", "mailto:a@b.example", "mailto\\:a@b.example"],
+  ["a mail address", "mailto:a@b.example", "mailto\\:a\\@b.example"],
 ]) {
   test(`escapeMarkdown makes ${name} plain`, () => {
     assert.equal(R.escapeMarkdown(value), expected);
@@ -618,4 +618,33 @@ test("a win rate so small that it rounds to nothing is still not written as zero
   assert.equal(R.percentText(0.96, F), "0.96%");
   assert.equal(R.percentText(1e-30, F), "1.00e-30%");
   assert.equal(R.percentText(null, F), "");
+});
+
+// An owner column often holds email addresses. A bare address in pasted
+// Markdown is turned into a mailto link unless the "@" is escaped.
+test("an email address is escaped so that pasted Markdown does not turn it into a mailto link", () => {
+  assert.equal(R.escapeMarkdown("priya@corp.example"), "priya\\@corp.example");
+  assert.equal(R.escapeMarkdown("@team"), "\\@team");
+  assert.equal(R.escapeMarkdown("a@b@c.example"), "a\\@b\\@c.example");
+  assert.equal(R.escapeMarkdown("<priya@corp.example>"), "&lt;priya\\@corp.example&gt;");
+  assert.equal(R.escapeMarkdown("mailto:priya@corp.example"), "mailto\\:priya\\@corp.example");
+  const result = C.calculate(base, {
+    deals: [
+      { row: 2, amount: 100000, stage: "sales@corp.example", owner: "priya@corp.example", closeDay: AS_OF + 5, createdDay: null },
+      { row: 3, amount: 50000, stage: "Proposal", owner: "avery.lee+west@corp.example", closeDay: AS_OF + 5, createdDay: null },
+    ],
+    stageRates: new Map(),
+    ownerTargets: new Map(),
+    hasOwner: true,
+    hasClose: true,
+  });
+  const text = R.buildSummary(result, "USD", F);
+  assert.match(text, /\| priya\\@corp\.example \| 1 \| \$100,000 \|/);
+  assert.match(text, /\| avery\.lee\+west\\@corp\.example \| 1 \| \$50,000 \|/);
+  assert.match(text, /\| sales\\@corp\.example \| 1 \| \$100,000 \|/);
+  // No "@" is left without a backslash in front of it.
+  assert.doesNotMatch(text, /(^|[^\\])@/);
+  // The CSV keeps the address as it is: it is data there, not Markdown.
+  const rows = R.buildCsvRows(result, "USD", F);
+  assert.ok(rows.some((row) => row[0] === "Owner" && row[1] === "priya@corp.example"));
 });
