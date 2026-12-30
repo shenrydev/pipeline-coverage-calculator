@@ -648,3 +648,109 @@ test("an email address is escaped so that pasted Markdown does not turn it into 
   const rows = R.buildCsvRows(result, "USD", F);
   assert.ok(rows.some((row) => row[0] === "Owner" && row[1] === "priya@corp.example"));
 });
+
+// The group table: any column of the file, such as segment or region.
+const readGrouped = D.read(table, D.guessColumns(table.headers));
+const groupResult = (targets, label) =>
+  C.calculate(
+    { target: e.target, closed: e.closed, winRate: e.winRate, cycleDays: e.cycleDays, daysLeft: e.daysLeft, avgDeal: e.avgDeal, asOfDay: D.parseDate(e.asOf, false) },
+    {
+      deals: readGrouped.deals, stageRates: new Map(e.stageRates), ownerTargets: new Map(), hasOwner: true, hasClose: true,
+      hasGroup: true, groupLabel: label === undefined ? "Segment" : label, groupTargets: new Map(targets === undefined ? e.groupTargets : targets),
+    }
+  );
+
+const EXAMPLE_GROUPS = `### By Segment
+
+You typed $620,000 for 3 groups. That adds up to the $620,000 still to close. The 1 group with no figure shows no coverage and no gap, because the gap is never split between groups.
+
+| Segment | Deals | Usable pipeline | Weighted | Still to close | Coverage | Expected gap |
+| --- | --- | --- | --- | --- | --- | --- |
+| Enterprise | 11 | $559,000 | $207,450 | $300,000 | 1.9x | $92,550 |
+| Mid-market | 15 | $460,000 | $140,600 | $220,000 | 2.1x | $79,400 |
+| Small business | 11 | $194,000 | $42,250 | $100,000 | 1.9x | $57,750 |
+| (unassigned) | 3 | $31,000 | $7,750 | Not typed |  |  |
+`;
+
+test("the group table for the example is in the Markdown summary, word for word, after the owners", () => {
+  const text = R.buildSummary(groupResult(), "USD", F);
+  assert.ok(text.endsWith("\n" + EXAMPLE_GROUPS), text.slice(-900));
+  assert.ok(text.indexOf("### By owner") < text.indexOf("### By Segment"));
+});
+
+test("the summary has no group section when no grouping column is picked", () => {
+  assert.doesNotMatch(R.buildSummary(exampleResult(), "USD", F), /### By (?!owner)/);
+  assert.equal(R.groupNote(exampleResult(), "USD", F), "");
+  assert.equal(R.groupNote(quick(), "USD", F), "");
+  assert.equal(R.buildCsvRows(exampleResult(), "USD", F).filter((row) => /^Group/.test(row[0])).length, 0);
+});
+
+test("the group note says that the gap is not split, and how typed figures compare with it", () => {
+  assert.equal(
+    R.groupNote(groupResult([]), "USD", F),
+    "Usable and weighted pipeline for each value in the column Segment. The $620,000 still to close is not split between them, because nothing in the file says how your target divides. Type what a group still has to close to see its coverage and expected gap."
+  );
+  assert.equal(
+    R.groupNote(groupResult([["Enterprise", 300000]]), "USD", F),
+    "You typed $300,000 for 1 group. That leaves $320,000 of the $620,000 still to close with no group. The 3 groups with no figure show no coverage and no gap, because the gap is never split between groups."
+  );
+  assert.equal(
+    R.groupNote(groupResult([["Enterprise", 400000], ["Mid-market", 300000], ["Small business", 0], ["(unassigned)", 0]]), "EUR", F),
+    "You typed \u20ac700,000 for 4 groups. That is \u20ac80,000 more than the \u20ac620,000 still to close. Check the figures."
+  );
+  assert.equal(
+    R.groupNote(groupResult([["Enterprise", 400000], ["Mid-market", 220000], ["Small business", 0], ["(unassigned)", 0]]), "USD", F),
+    "You typed $620,000 for 4 groups. That adds up to the $620,000 still to close."
+  );
+});
+
+test("with no group figure typed, the Markdown rows show pipeline only and say the figure is not typed", () => {
+  const text = R.buildSummary(groupResult([]), "USD", F);
+  assert.match(text, /\| Enterprise \| 11 \| \$559,000 \| \$207,450 \| Not typed \|  \|  \|/);
+  assert.doesNotMatch(text.slice(text.indexOf("### By Segment")), /even share|155,000/);
+});
+
+test("the CSV download has a row for each group, the column picked and how the typed figures compare", () => {
+  const rows = R.buildCsvRows(groupResult(), "USD", F);
+  rows.forEach((row) => assert.equal(row.length, R.CSV_HEADERS.length));
+  assert.deepEqual(rows.filter((row) => row[0] === "Group by"), [["Group by", "Column", "Segment", "", "", "", "", "", "", "", ""]]);
+  assert.deepEqual(rows.filter((row) => row[0] === "Group"), [
+    ["Group", "Enterprise", "", 11, 619000, 559000, "", 207450, 300000, 1.86, 92550],
+    ["Group", "Mid-market", "", 15, 534000, 460000, "", 140600, 220000, 2.09, 79400],
+    ["Group", "Small business", "", 11, 235000, 194000, "", 42250, 100000, 1.94, 57750],
+    ["Group", "(unassigned)", "", 3, 81000, 31000, "", 7750, "", "", ""],
+  ]);
+  assert.deepEqual(rows.filter((row) => row[0] === "Group split").map((row) => row.slice(1, 4)), [
+    ["Typed group figures, total", 620000, 3],
+    ["Left of the gap, with no group", 0, 1],
+    ["Typed group figures over the gap", 0, ""],
+  ]);
+  assert.equal(R.buildCsvRows(groupResult([]), "USD", F).filter((row) => row[0] === "Group split").length, 0);
+});
+
+test("a hostile column name and hostile group names are escaped in Markdown and neutralized in the CSV", () => {
+  const result = C.calculate(base, {
+    deals: [
+      { row: 2, amount: 100000, stage: "A", owner: "x", group: HOSTILE, closeDay: AS_OF + 5, createdDay: null },
+      { row: 3, amount: 50000, stage: "A", owner: "x", group: "west@corp.example", closeDay: AS_OF + 5, createdDay: null },
+      { row: 4, amount: 10, stage: "A", owner: "x", group: "@SUM(1)", closeDay: AS_OF + 5, createdDay: null },
+    ],
+    hasClose: true,
+    hasGroup: true,
+    groupLabel: HOSTILE,
+    groupTargets: new Map([[HOSTILE, 40000]]),
+  });
+  const text = R.buildSummary(result, "USD", F);
+  const section = text.slice(text.indexOf("### By "));
+  assert.doesNotMatch(section, /<img|<svg|(^|[^\\])\]\(y\)|(^|[^\\])@|http:\/\//);
+  assert.match(section, /^### By =HYPERLINK\("http\\:\/\/bad\.example"\)&lt;img src=x onerror=alert\(1\)&gt;\\\[x\\\]\(y\)\\\|\\`\\\*\\_\\#\n/);
+  assert.match(section, /\| west\\@corp\.example \| 1 \| \$50,000 \| \$12,500 \| Not typed \|  \|  \|/);
+  // Every table row in the section still has exactly seven cells.
+  section.split("\n").filter((line) => line.startsWith("| ")).forEach((line) => assert.equal(line.replace(/\\\|/g, "").split("|").length, 9, line));
+  const csv = Csv.serialize(R.buildCsvRows(result, "USD", F));
+  const lines = csv.split("\r\n");
+  assert.equal(lines.filter((line) => line.startsWith('Group,"\'=HYPERLINK(')).length, 1);
+  assert.equal(lines.filter((line) => line.startsWith("Group,'@SUM(1),")).length, 1);
+  assert.equal(lines.filter((line) => line.startsWith('Group by,Column,"\'=HYPERLINK(')).length, 1);
+  lines.forEach((line) => assert.doesNotMatch(line, /(^|,)"?[=+@]/, line));
+});

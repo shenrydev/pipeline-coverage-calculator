@@ -289,7 +289,7 @@ test("the only attributes a script sets are a fixed, harmless few", () => {
 test("an element id made by a script is a fixed word and a position, never text from a file", () => {
   const app = read("app.js");
   const ids = [...app.matchAll(/tableInput\(([^,]+),/g)].map((m) => m[1]).filter((id) => id !== "id");
-  assert.deepEqual(ids, ['"stage-rate-" + index', '"stage-slip-" + index', '"owner-target-" + index']);
+  assert.deepEqual(ids, ['"stage-rate-" + index', '"stage-slip-" + index', '"owner-target-" + index', '"group-target-" + index']);
   assert.equal(app.match(/\.id = /g).length, 1);
 });
 
@@ -409,7 +409,7 @@ test("every control on the page has a label, and every button has words on it", 
   const ids = [...html.matchAll(/<(?:input|select|textarea|progress)\b[^>]*\sid="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(ids, [
     "currency", "asOf", "target", "closed", "open", "winRate", "cycleDays", "daysLeft", "avgDeal", "slip", "periodDays", "nextTarget",
-    "deals-file", "deals-paste", "col-amount", "col-stage", "col-close", "col-owner", "col-created", "date-order", "copy-text",
+    "deals-file", "deals-paste", "col-amount", "col-stage", "col-close", "col-owner", "col-created", "col-group", "date-order", "copy-text",
   ]);
   ids.forEach((id) => assert.match(html, new RegExp(`<label for="${id}"`), `${id} has no label`));
   const buttons = [...html.matchAll(/<button\b[^>]*>([^<]*)<\/button>/g)];
@@ -901,7 +901,8 @@ test("hostile text in a deals file only ever lands as plain text, escaped in Mar
   assert.equal(page.get("owner-rows").children[0].children[0].textContent, HOSTILE);
   // A header from the file is the text of an option, and its value is a position.
   const options = page.made.filter((node) => node.tagName === "option" && node.text === "<svg onload=alert(2)>");
-  assert.equal(options.length, 5);
+  // One option in each of the six column pickers.
+  assert.equal(options.length, 6);
   options.forEach((option) => assert.equal(option.value, "4"));
   page.made.forEach((node) => {
     Object.keys(node.attributes).forEach((key) => {
@@ -1391,4 +1392,146 @@ test("the README's what-if and next period figures match a real run of the page"
     assert.ok(readme.includes("| " + cells.join(" | ") + " |"), cells.join(" | "));
   });
   assert.ok(readme.includes("> " + page.text("next-note")));
+});
+
+// Grouping by any column of the deals file.
+test("the example groups its deals by the made-up Segment column, with made-up figures for three of the four groups", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.equal(page.get("col-group").value, "6");
+  assert.equal(page.get("group-results").hidden, false);
+  assert.equal(page.text("groups-title"), "By Segment");
+  assert.equal(page.text("group-heading"), "Segment");
+  assert.deepEqual(page.get("group-rows").children.map((row) => row.textContent), [
+    "Enterprise11$559,000$207,450Amount still to close for Enterprise1.9x$92,550",
+    "Mid-market15$460,000$140,600Amount still to close for Mid-market2.1x$79,400",
+    "Small business11$194,000$42,250Amount still to close for Small business1.9x$57,750",
+    "(unassigned)3$31,000$7,750Amount still to close for (unassigned)",
+  ]);
+  assert.deepEqual([0, 1, 2, 3].map((i) => page.get("group-target-" + i).value), ["300000", "220000", "100000", ""]);
+  assert.equal(
+    page.text("groups-note"),
+    "You typed $620,000 for 3 groups. That adds up to the $620,000 still to close. The 1 group with no figure shows no coverage and no gap, because the gap is never split between groups."
+  );
+  // Grouping changes nothing above it.
+  assert.equal(page.text("verdict"), EXAMPLE_VERDICT);
+  assert.equal(page.get("owner-rows").children[0].textContent, "Priya10$321,000$105,400Amount still to close for Priya2.1x$49,600");
+});
+
+test("a group has no coverage and no gap until its own figure is typed, and a bad figure counts as none", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.typeIn("group-target-3", "20,000");
+  assert.equal(page.get("group-rows").children[3].textContent, "(unassigned)3$31,000$7,750Amount still to close for (unassigned)1.6x$12,250");
+  assert.equal(page.text("groups-note"), "You typed $640,000 for 4 groups. That is $20,000 more than the $620,000 still to close. Check the figures.");
+  page.typeIn("group-target-3", "<b>lots</b>");
+  assert.equal(page.get("group-rows").children[3].textContent, "(unassigned)3$31,000$7,750Amount still to close for (unassigned)");
+  page.typeIn("group-target-0", "");
+  assert.equal(page.get("group-rows").children[0].textContent, "Enterprise11$559,000$207,450Amount still to close for Enterprise");
+  assert.equal(
+    page.text("groups-note"),
+    "You typed $320,000 for 2 groups. That leaves $300,000 of the $620,000 still to close with no group. The 2 groups with no figure show no coverage and no gap, because the gap is never split between groups."
+  );
+  // Nothing typed for a group moves the short answer or the owners.
+  assert.equal(page.text("verdict"), EXAMPLE_VERDICT);
+});
+
+test("any column can be the grouping, picking none hides the table, and the stage rates typed are kept", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.pick("col-group", "1");
+  assert.equal(page.text("groups-title"), "By Owner");
+  assert.deepEqual(page.get("group-rows").children.map((row) => row.children[0].textContent), ["Priya", "Avery", "Mateo", "Jordan"]);
+  // The figures typed for the segments are gone, and no group has a share.
+  assert.deepEqual([0, 1, 2, 3].map((i) => page.get("group-target-" + i).value), ["", "", "", ""]);
+  assert.match(page.text("groups-note"), /^Usable and weighted pipeline for each value in the column Owner\. The \$620,000 still to close is not split between them/);
+  // The same deals by owner give the same pipeline figures as the owner table.
+  const owners = new Map(page.get("owner-rows").children.map((row) => [row.children[0].textContent, row.children.slice(1, 4).map((cell) => cell.textContent)]));
+  page.get("group-rows").children.forEach((row) => assert.deepEqual(row.children.slice(1, 4).map((cell) => cell.textContent), owners.get(row.children[0].textContent)));
+  assert.deepEqual([0, 1, 2, 3, 4].map((i) => page.get("stage-rate-" + i).value), ["10", "15", "25", "45", "70"]);
+  assert.equal(page.text("verdict"), EXAMPLE_VERDICT);
+  page.pick("col-group", "0");
+  assert.equal(page.get("group-rows").children.length, 40);
+  page.pick("col-group", "-1");
+  assert.equal(page.get("group-results").hidden, true);
+  assert.equal(page.text("verdict"), EXAMPLE_VERDICT);
+});
+
+test("a file with no column that looks like a grouping shows no group table until one is picked", () => {
+  const page = openPage();
+  typeQuick(page);
+  page.choose("Amount,Stage,Notes\n100000,Proposal,north\n50000,Proposal,\n25000,Discovery,north\n");
+  assert.equal(page.get("col-group").value, "-1");
+  assert.equal(page.get("group-results").hidden, true);
+  page.pick("col-group", "2");
+  assert.equal(page.get("group-results").hidden, false);
+  assert.equal(page.text("groups-title"), "By Notes");
+  assert.deepEqual(page.get("group-rows").children.map((row) => row.textContent), [
+    "north2$125,000$31,250Amount still to close for north",
+    "(unassigned)1$50,000$12,500Amount still to close for (unassigned)",
+  ]);
+  page.click("remove-deals");
+  assert.equal(page.get("deal-results").hidden, true);
+});
+
+test("the group table is in the Markdown summary and the CSV download, and never in the link", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.click("copy-summary");
+  assert.match(page.copied[0], /### By Segment\n\nYou typed \$620,000 for 3 groups\./);
+  assert.match(page.copied[0], /\| Enterprise \| 11 \| \$559,000 \| \$207,450 \| \$300,000 \| 1\.9x \| \$92,550 \|/);
+  page.click("save-csv");
+  const lines = page.downloads[0].text.split("\r\n");
+  assert.ok(lines.includes("Group by,Column,Segment,,,,,,,,"));
+  assert.ok(lines.includes("Group,Enterprise,,11,619000,559000,,207450,300000,1.86,92550"));
+  assert.ok(lines.includes("Group,(unassigned),,3,81000,31000,,7750,,,"));
+  page.click("copy-link");
+  assert.equal(page.copied[1], SITE + EXAMPLE_LINK + EXAMPLE_NEWER);
+  assert.doesNotMatch(page.copied[1], /Segment|Enterprise|300000|group/i);
+});
+
+test("a link made before grouping existed opens to the same answer, with no group table", () => {
+  const page = openPage(EXAMPLE_LINK);
+  assert.equal(page.text("verdict"), "Short by $252,750. You need 29 more deals created by Feb 19, 2027.");
+  assert.equal(page.get("deal-results").hidden, true);
+  assert.equal(page.get("group-results").hidden, true);
+  assert.equal(page.get("group-rows").children.length, 0);
+});
+
+test("a hostile column name and hostile group names only ever land as plain text", () => {
+  const page = openPage();
+  typeQuick(page);
+  const header = '<svg onload=alert(2)>';
+  page.choose('Amount,Stage,"' + header + '"\n100000,Proposal,"' + HOSTILE.replace(/"/g, '""') + '"\n50000,Proposal,__proto__\n1,Proposal,constructor\n');
+  page.pick("col-group", "2");
+  assert.equal(page.text("groups-title"), "By " + header);
+  assert.equal(page.text("group-heading"), header);
+  assert.equal(page.get("group-rows").children[0].children[0].textContent, HOSTILE);
+  assert.deepEqual(page.get("group-rows").children.map((row) => row.children[0].textContent).slice(1), ["__proto__", "constructor"]);
+  page.typeIn("group-target-1", "1000");
+  assert.equal(page.get("group-rows").children[1].textContent, "__proto__1$50,000$12,500Amount still to close for __proto__50.0x$0");
+  page.made.forEach((node) => {
+    Object.keys(node.attributes).forEach((key) => {
+      assert.ok(!node.attributes[key].includes("bad.example"), key);
+      assert.ok(!/onerror|onload/.test(node.attributes[key]), key);
+    });
+    assert.ok(node.id === undefined || /^[a-zA-Z0-9-]+$/.test(node.id), String(node.id));
+    assert.ok(!["script", "img", "iframe", "object", "embed", "style", "link"].includes(node.tagName), node.tagName);
+  });
+  page.click("copy-summary");
+  assert.match(page.copied[0], /### By &lt;svg onload=alert\(2\)&gt;\n/);
+  assert.doesNotMatch(page.copied[0], /<img|<svg/);
+  page.click("save-csv");
+  const lines = page.downloads[0].text.split("\r\n");
+  assert.equal(lines.filter((line) => line.startsWith('Group,"\'=HYPERLINK(""http://bad.example"")')).length, 1);
+  lines.forEach((line) => assert.doesNotMatch(line, /(^|,)"?[=+@]/, line));
+  assert.equal({}.polluted, undefined);
+});
+
+test("the page says that the gap is not split between groups, in the open and in the README", () => {
+  for (const text of [html.replace(/\s+/g, " "), readme.replace(/\s+/g, " ")]) {
+    assert.match(text, /The gap is not split between groups, because nothing in the file says how your target divides\./);
+    assert.match(text, /\(unassigned\)/);
+  }
+  assert.match(html.replace(/\s+/g, " "), /Group names and group figures stay out of it too\./);
 });

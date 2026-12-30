@@ -26,8 +26,8 @@ test("the deals built into the page are the same text as the CSV file in the rep
   assert.equal(Sample.CSV, file);
 });
 
-test("the sample has 40 deals, six columns and no row that is skipped", () => {
-  assert.deepEqual(table.headers, ["Deal", "Owner", "Stage", "Amount", "Close date", "Created date"]);
+test("the sample has 40 deals, seven columns and no row that is skipped", () => {
+  assert.deepEqual(table.headers, ["Deal", "Owner", "Stage", "Amount", "Close date", "Created date", "Segment"]);
   assert.equal(table.rows.length, 40);
   assert.equal(read.deals.length, 40);
   assert.equal(read.skipped, 0);
@@ -36,7 +36,7 @@ test("the sample has 40 deals, six columns and no row that is skipped", () => {
 });
 
 test("every column is guessed from the sample's headers", () => {
-  assert.deepEqual(D.guessColumns(table.headers), { amount: 3, stage: 2, close: 4, owner: 1, created: 5 });
+  assert.deepEqual(D.guessColumns(table.headers), { amount: 3, stage: 2, close: 4, owner: 1, created: 5, group: 6 });
 });
 
 test("the sample is plainly made up: numbered deal names and four first names", () => {
@@ -161,4 +161,48 @@ test("the example's next period gives the figures the README gives", () => {
 
 test("the example's first quarter of 2027 is 90 days long", () => {
   assert.equal(F.dayNumber(2027, 3, 31) - F.dayNumber(2027, 1, 1) + 1, e.periodDays);
+});
+
+// The made-up segments.
+function runGroups() {
+  return C.calculate(
+    { target: e.target, closed: e.closed, winRate: e.winRate, cycleDays: e.cycleDays, daysLeft: e.daysLeft, avgDeal: e.avgDeal, asOfDay: D.parseDate(e.asOf, false) },
+    {
+      deals: read.deals, stageRates: new Map(e.stageRates), ownerTargets: new Map(), hasOwner: read.has.owner, hasClose: read.has.close,
+      hasGroup: read.has.group, groupLabel: "Segment", groupTargets: new Map(e.groupTargets),
+    }
+  );
+}
+
+test("the sample has three made-up segments, and three deals with none", () => {
+  const segments = table.rows.map((row) => row[6]);
+  assert.deepEqual([...new Set(segments)].sort(), ["", "Enterprise", "Mid-market", "Small business"]);
+  assert.equal(segments.filter((segment) => segment === "").length, 3);
+  assert.equal(read.has.group, true);
+});
+
+test("the example's segments are the figures the README gives, and they add up to the totals", () => {
+  const r = runGroups();
+  assert.deepEqual(r.groups.map((group) => [group.name, group.count, group.usableAmount, group.weighted, group.target, group.gap]), [
+    ["Enterprise", 11, 559000, 207450, 300000, 92550],
+    ["Mid-market", 15, 460000, 140600, 220000, 79400],
+    ["Small business", 11, 194000, 42250, 100000, 57750],
+    ["(unassigned)", 3, 31000, 7750, null, null],
+  ]);
+  assert.equal(r.groups.reduce((sum, group) => sum + group.count, 0), 40);
+  assert.equal(r.groups.reduce((sum, group) => sum + group.amount, 0), r.open);
+  assert.equal(r.groups.reduce((sum, group) => sum + group.usableAmount, 0), r.usable);
+  assert.equal(r.groups.reduce((sum, group) => sum + group.weighted, 0), r.weighted);
+  assert.deepEqual(r.groupSplit, { typedCount: 3, typedTotal: 620000, restCount: 1, rest: 0, over: 0 });
+});
+
+test("the example's made-up segment figures add up to the example's gap, and grouping changes no other figure", () => {
+  assert.equal(e.groupTargets.reduce((sum, entry) => sum + entry[1], 0), e.target - e.closed);
+  const plain = run();
+  const grouped = runGroups();
+  for (const key of ["open", "usable", "weighted", "landing", "shortfall", "newPipeline", "newDeals", "usableCoverage", "neededCoverage"]) assert.equal(grouped[key], plain[key], key);
+  assert.deepEqual(grouped.owners, plain.owners);
+  assert.deepEqual(grouped.stages, plain.stages);
+  assert.equal(plain.hasGroups, false);
+  assert.deepEqual(plain.groups, []);
 });

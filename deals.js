@@ -12,16 +12,21 @@
   var MAX_AMOUNT = 1e12;
   var NO_STAGE = "(no stage)";
   var NO_OWNER = "(no owner)";
+  // The group a deal falls in when its cell in the grouping column is blank.
+  var NO_GROUP = "(unassigned)";
   var DAY_MS = 86400000;
   var MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-  // The five columns the page can use. Only the amount is required.
+  // The six columns the page can use. Only the amount is required. The last
+  // one is a grouping the person picks: any column, such as segment, region
+  // or product.
   var FIELDS = [
     { id: "amount", label: "Amount", required: true, guess: /amount|value|\barr\b|\bacv\b|\btcv\b|revenue|deal size/i },
     { id: "stage", label: "Stage", required: false, guess: /stage|status|phase/i },
     { id: "close", label: "Close date", required: false, guess: /clos/i },
     { id: "owner", label: "Owner", required: false, guess: /owner|\brep\b|assigned|seller|account exec/i },
     { id: "created", label: "Created date", required: false, guess: /creat|opened|date added/i },
+    { id: "group", label: "Group by", required: false, guess: /segment|region|territor|product|industry|vertical|\bteam\b/i },
   ];
 
   // A stage with one of these words is a closed deal, not open pipeline.
@@ -161,10 +166,11 @@
   //   options  { dateOrder: "auto" | "mdy" | "dmy" }
   // Returns { ok: false, message } or
   //   { ok, deals, rows, skipped, skippedBy, closedLeftOut, stages, dayFirst,
-  //     datesSettled, has: { stage, close, owner, created } }
-  // A deal is { row, amount, stage, owner, closeDay, createdDay }. `row` is
-  // the line in the file, counting the header as line 1. `amount` is null when
-  // the cell was blank.
+  //     datesSettled, has: { stage, close, owner, created, group } }
+  // A deal is { row, amount, stage, owner, closeDay, createdDay }, with a
+  // `group` as well when a grouping column is picked. `row` is the line in
+  // the file, counting the header as line 1. `amount` is null when the cell
+  // was blank.
   function read(table, mapping, options) {
     if (!table || !Array.isArray(table.headers) || !Array.isArray(table.rows))
       return { ok: false, message: "There are no deals to read." };
@@ -230,14 +236,16 @@
             message: "The stage column has more than " + MAX_STAGES + " different values. Check that the right column is picked.",
           };
       }
-      deals.push({
+      var deal = {
         row: i + 2,
         amount: amount,
         stage: stage,
         owner: at.owner === -1 ? NO_OWNER : cleanName(row[at.owner], NO_OWNER),
         closeDay: closeDay,
         createdDay: createdDay,
-      });
+      };
+      if (at.group !== -1) deal.group = cleanName(row[at.group], NO_GROUP);
+      deals.push(deal);
     }
     return {
       ok: true,
@@ -249,7 +257,7 @@
       stages: stages,
       dayFirst: detected.dayFirst,
       datesSettled: detected.settled,
-      has: { stage: at.stage !== -1, close: at.close !== -1, owner: at.owner !== -1, created: at.created !== -1 },
+      has: { stage: at.stage !== -1, close: at.close !== -1, owner: at.owner !== -1, created: at.created !== -1, group: at.group !== -1 },
     };
   }
 
@@ -261,6 +269,7 @@
     MAX_AMOUNT: MAX_AMOUNT,
     NO_STAGE: NO_STAGE,
     NO_OWNER: NO_OWNER,
+    NO_GROUP: NO_GROUP,
     FIELDS: FIELDS,
     parseAmount: parseAmount,
     parseDate: parseDate,

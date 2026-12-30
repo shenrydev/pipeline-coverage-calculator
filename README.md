@@ -26,15 +26,16 @@ The built-in example, with made-up numbers and deals, at 1280 pixels wide.
 - **New pipeline still needed:** as an amount and as a number of deals, with the last day a deal can be created and still close in the period. If that day has passed, it says so.
 - **Slippage what-if:** type the percent of usable pipeline, by amount, that you expect to push out of the period. The page shows the short answer, coverage, expected landing and new deals needed with and without it, side by side. With deals loaded you can type a different percent for each stage. It is labelled as your own assumption, and the main answer does not change.
 - **Next period, from the same file:** the deals that cannot close in this period but have a close date inside the next one are shown as the next period's starting pipeline, with its coverage against a target you type and its weighted amount.
-- **Deals from a CSV:** columns for amount, stage and close date, and for owner and created date when they are there. A column picker guesses from the header row and you can change it.
+- **Deals from a CSV:** columns for amount, stage and close date, and for owner and created date when they are there, plus any one column to group by. A column picker guesses from the header row and you can change it.
 - **Win rate for each stage:** an editable table. A stage left blank uses your overall win rate. The example's stage rates are made up and labelled as examples.
 - **Pipeline that cannot close in time:** deals with a close date after the period ends, or created so recently that an average cycle runs past the end. They are shown on their own and left out of usable coverage.
 - **Deals to check:** a close date that has passed, no close date, or no amount, with the row in the file for each.
 - **By owner:** when the file has an owner column. What is still to close is split evenly. Type an owner's own figure and the rest is split again between the other owners, so the owners always add up to the gap. If the typed figures add up to more than the gap, the page says by how much.
+- **By segment, region or any other column:** pick any column of the deals file as a grouping. Each group shows its deals, usable pipeline and weighted pipeline, worked out the same way as for an owner. A blank cell goes in a group named (unassigned). The gap is not split between groups, because nothing in the file says how your target divides. Type what a group still has to close to see its coverage and its expected gap.
 - **A chart and a table:** target, closed won, weighted pipeline and gap as bars, with the same numbers in a table under it.
-- **Copy summary as Markdown, Download results as CSV, Print:** for a doc, a sheet or a meeting. The what-if and the next period are in all three. The example prints on three pages.
+- **Copy summary as Markdown, Download results as CSV, Print:** for a doc, a sheet or a meeting. The what-if, the next period and the groups are in all three. The example prints on three pages.
 - **Copy link to these inputs:** a link that opens the page with the same quick numbers, with the push out percent, the period length and the next target when you typed them. Deals are never put in a link, and a link made by an earlier version still opens.
-- **Load an example and Clear:** try it with made-up numbers and 40 made-up deals, then start again.
+- **Load an example and Clear:** try it with made-up numbers and 40 made-up deals in three made-up segments, then start again.
 - **Keyboard and screen reader friendly:** every field has a label, messages are announced, and wide tables scroll inside their own box. It works on a screen 360 pixels wide.
 
 ## Use it
@@ -43,7 +44,7 @@ Open the [live demo](https://shenrydev.github.io/pipeline-coverage-calculator/),
 
 1. Type the quick numbers you know. Results appear once there is a target, and say what else is missing.
 2. Optional: choose a CSV export of your open deals, or paste the rows. Check the columns the page picked.
-3. Optional: type your win rate for each stage.
+3. Optional: type your win rate for each stage, and pick a column to group by, such as segment or region.
 4. Optional: type the percent of pipeline you expect to push out, to see the answer with and without it.
 5. Optional: with deals loaded, type the days in a full period and a target for the next period, to see what the next period starts with.
 6. Read the short answer, then copy, download, print or share it.
@@ -55,8 +56,9 @@ The file `sample-deals.csv` in this repository is the example's 40 deals. You ca
 - CSV text, with a header row. Commas, semicolons, tabs and pipes are all read. Quoted cells and line breaks inside quotes are handled.
 - One column must hold the amount. `$12,500.00`, `12 500` and `1.250,50` are all read.
 - Dates can be `2027-03-31`, `3/31/2027`, `31/3/2027`, `31.03.2027`, `Mar 31, 2027` or `31 Mar 2027`. The page works out whether the day or the month comes first, and tells you when the file does not settle it. You can set the order by hand.
-- Limits: 5 MB, 20,000 rows and 30 different stages. Past 50 owners, the smallest are added together in one row. The first 25 deals to check are listed and the rest are counted.
+- Limits: 5 MB, 20,000 rows and 30 different stages. Past 50 owners, or 50 groups, the smallest are added together in one row. The first 25 deals to check are listed and the rest are counted.
 - A row with an amount or a date that cannot be read is skipped, and the page says how many and why. A row in a stage named closed, won or lost is left out, since it is not open pipeline.
+- Any one column can be picked to group by: segment, region, product, or anything else in the file. A header with segment, region, territory, product, industry, vertical or team in it is picked for you. A blank cell goes in the group (unassigned).
 - Only the columns you pick are used. Deal names and anything else in the file are ignored.
 
 ## How this is worked out
@@ -86,6 +88,7 @@ The file `sample-deals.csv` in this repository is the example's 40 deals. You ca
 - **Deals to check** stay in usable pipeline. A deal with no amount counts as zero.
 - **New deals close at your overall win rate**, not a stage rate, because a deal that does not exist yet has no stage.
 - **By owner:** coverage = the owner's usable pipeline / what the owner still has to close. Expected gap = what the owner still has to close - the owner's weighted pipeline. A figure you type for an owner comes off the gap first, and what is left is split evenly between the owners with no figure of their own.
+- **By group:** a group's usable and weighted pipeline are worked out the same way as an owner's. The gap is not split between groups, because nothing in the file says how your target divides. Segments and regions are rarely the same size, so an even split would be a made-up number. A group gets a coverage and an expected gap only when you type what it still has to close: coverage = the group's usable pipeline / that figure, and expected gap = that figure - the group's weighted pipeline. The page adds up the figures you typed and says how they compare with the gap.
 - **Slippage what-if:** the percent is your own assumption. It comes off usable pipeline evenly within a stage, so the weighted pipeline falls by the same share. The short answer at the top, the four figures, the chart and the by owner table stay as they are, and the what-if sits beside them.
 - **Next period:** a deal set aside as created too recently counts only if its close date is inside the next period. A deal with a close date after the next period, or with none in it, is counted and left out.
 - **Edge cases:** at a 0% win rate the page says no amount of pipeline is enough. With no target, or a target of zero, it asks for one. When closed won has reached the target, it says the target is met.
@@ -193,7 +196,8 @@ Details and how to check it yourself are in [SECURITY.md](SECURITY.md).
 - Deals to check are counted as usable. A deal whose close date has passed may be dead, so the real figure can be lower.
 - A row in a stage named closed, won or lost is left out by its name alone.
 - The by owner table only knows owners who have an open deal in the file, and it does not know what each owner has already closed.
-- The link carries the quick numbers only: no deals, no stage rates, no stage push out percents and no owner targets.
+- A group has no coverage and no gap until you type what it still has to close. The tool does not know what each group has already closed, and it does not guess how a target divides. The group table does not use the push out percent.
+- The link carries the quick numbers only: no deals, no stage rates, no stage push out percents, no owner targets, no group names and no group figures.
 - Five currencies are offered. The currency changes the sign shown and nothing else. Nothing is converted.
 - Nothing is saved. Close or reload the page and the numbers and deals are gone, unless you copied a link or downloaded a file.
 

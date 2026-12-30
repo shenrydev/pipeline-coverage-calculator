@@ -37,8 +37,10 @@
     stageRates: new Map(),
     stageSlips: new Map(),
     ownerTargets: new Map(),
+    groupTargets: new Map(),
     stageCells: [],
     ownerCells: [],
+    groupCells: [],
   };
   var lastResult = null;
 
@@ -144,6 +146,9 @@
       ownerTargets: typedNumbers(state.ownerTargets, Calc.MAX_MONEY).numbers,
       hasOwner: state.read.has.owner,
       hasClose: state.read.has.close,
+      groupTargets: typedNumbers(state.groupTargets, Calc.MAX_MONEY).numbers,
+      hasGroup: state.read.has.group,
+      groupLabel: groupLabel(),
     };
   }
 
@@ -204,6 +209,52 @@
       cells.gap = cell(row, "");
       body.appendChild(row);
       return cells;
+    });
+  }
+
+  // The name of the column picked to group by, as the header row has it.
+  function groupLabel() {
+    var at = Number(byId("col-group").value);
+    var headers = state.table ? state.table.headers : [];
+    return Deals.cleanName(at >= 0 ? headers[at] : "", "Group");
+  }
+
+  // One row for each group, with a field for what the group still has to
+  // close. Built once for each set of deals and each grouping column.
+  function buildGroupInputs(result) {
+    var body = byId("group-rows");
+    empty(body);
+    state.groupCells = result.groups.map(function (group, index) {
+      var row = make("tr");
+      cell(row, group.lumped ? group.name + " (" + F.count(group.lumped) + ")" : group.name, true);
+      var cells = { count: cell(row, ""), usable: cell(row, ""), weighted: cell(row, ""), input: null };
+      if (group.lumped) cell(row, "");
+      else {
+        var field = tableInput("group-target-" + index, "Amount still to close for " + group.name, state.groupTargets, group.name);
+        row.appendChild(field.cell);
+        cells.input = field.input;
+      }
+      cells.coverage = cell(row, "");
+      cells.gap = cell(row, "");
+      body.appendChild(row);
+      return cells;
+    });
+  }
+
+  function renderGroups(result) {
+    byId("group-results").hidden = !result.hasGroups;
+    if (!result.hasGroups) return;
+    if (state.groupCells.length !== result.groups.length) buildGroupInputs(result);
+    byId("groups-title").textContent = "By " + result.groupLabel;
+    byId("group-heading").textContent = result.groupLabel;
+    byId("groups-note").textContent = Report.groupNote(result, currency(), F);
+    result.groups.forEach(function (group, index) {
+      var cells = state.groupCells[index];
+      cells.count.textContent = F.count(group.count);
+      cells.usable.textContent = money(group.usableAmount);
+      cells.weighted.textContent = money(group.weighted);
+      cells.coverage.textContent = group.coverage === null ? "" : F.ratio(group.coverage);
+      cells.gap.textContent = group.target === null ? "" : money(group.gap);
     });
   }
 
@@ -297,6 +348,7 @@
       cells.coverage.textContent = owner.coverage === null ? "" : F.ratio(owner.coverage);
       cells.gap.textContent = money(owner.gap);
     });
+    renderGroups(result);
   }
 
   // Replaces the rows of a table body. Each row is a list of plain text
@@ -421,6 +473,7 @@
   function analyse() {
     state.stageCells = [];
     state.ownerCells = [];
+    state.groupCells = [];
     var read = Deals.read(state.table, pickedColumns(), { dateOrder: dateOrder() });
     if (read.ok && read.deals.length === 0)
       read = { ok: false, message: "No open deals could be read from that. Check the columns picked below." };
@@ -464,8 +517,10 @@
     state.stageRates = new Map();
     state.stageSlips = new Map();
     state.ownerTargets = new Map();
+    state.groupTargets = new Map();
     state.stageCells = [];
     state.ownerCells = [];
+    state.groupCells = [];
     byId("deals-loaded").hidden = true;
     byId("deals-status").textContent = "";
     byId("deals-paste").value = "";
@@ -570,7 +625,8 @@
   // a browser never sends to a server. The link is only built when someone
   // asks for it. The address bar is never updated while typing, so the
   // numbers stay out of browser history. Deals, stage win rates, stage push
-  // out rates and owner targets are never part of the link.
+  // out rates, owner targets, group names and group figures are never part
+  // of the link.
   function inputsLink() {
     var inputs = readInputs();
     inputs.currency = currency();
@@ -639,7 +695,11 @@
     example.stageRates.forEach(function (entry) {
       state.stageRates.set(entry[0], String(entry[1]));
     });
+    example.groupTargets.forEach(function (entry) {
+      state.groupTargets.set(entry[0], String(entry[1]));
+    });
     state.stageCells = [];
+    state.groupCells = [];
     render();
     setStatus("start-status", "Example loaded. The numbers and the 40 deals are made up.");
   });
@@ -665,10 +725,15 @@
 
   Deals.FIELDS.forEach(function (field) {
     byId("col-" + field.id).addEventListener("change", function () {
-      state.isExample = false;
-      state.stageRates = new Map();
-      state.stageSlips = new Map();
-      state.ownerTargets = new Map();
+      // A new grouping column changes the groups and nothing else, so what
+      // was typed for the stages and the owners is kept.
+      state.groupTargets = new Map();
+      if (field.id !== "group") {
+        state.isExample = false;
+        state.stageRates = new Map();
+        state.stageSlips = new Map();
+        state.ownerTargets = new Map();
+      }
       analyse();
     });
   });

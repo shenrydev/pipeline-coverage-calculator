@@ -284,6 +284,33 @@
     );
   }
 
+  // What the group table shows, and how the figures typed for the groups
+  // compare with the gap. `label` is the name of the column, already made
+  // safe when the words are going into Markdown.
+  function groupNote(result, currency, F, label) {
+    if (!result.hasGroups) return "";
+    var name = label === undefined ? result.groupLabel : label;
+    var split = result.groupSplit;
+    var money = function (value) {
+      return F.money(value, currency);
+    };
+    var ask = "Type what a group still has to close to see its coverage and expected gap.";
+    var start = "Usable and weighted pipeline for each value in the column " + name + ".";
+    if (!split) return start + " " + ask;
+    var gap = money(result.remaining) + " still to close";
+    if (split.typedCount === 0)
+      return start + " The " + gap + " is not split between them, because nothing in the file says how your target divides. " + ask;
+    var text = "You typed " + money(split.typedTotal) + " for " + F.plural(split.typedCount, "group", "groups") + ".";
+    if (split.over > 0) text += " That is " + money(split.over) + " more than the " + gap + ". Check the figures.";
+    else if (split.rest === 0) text += " That adds up to the " + gap + ".";
+    else text += " That leaves " + money(split.rest) + " of the " + gap + " with no group.";
+    if (split.restCount > 0)
+      text +=
+        " The " + F.plural(split.restCount, "group", "groups") + " with no figure " + (split.restCount === 1 ? "shows" : "show") +
+        " no coverage and no gap, because the gap is never split between groups.";
+    return text;
+  }
+
   // A copy of the result with the slippage what-if's figures in place of
   // the ones as they stand, so the same words can describe both.
   function withSlip(result) {
@@ -523,6 +550,18 @@
           );
         });
       }
+
+      if (result.hasGroups) {
+        var label = esc(result.groupLabel);
+        lines.push("", "### By " + label, "", groupNote(result, currency, F, label), "", "| " + label + " | Deals | Usable pipeline | Weighted | Still to close | Coverage | Expected gap |", "| --- | --- | --- | --- | --- | --- | --- |");
+        result.groups.forEach(function (group) {
+          lines.push(
+            "| " + esc(group.name) + " | " + F.count(group.count) + " | " + money(group.usableAmount) + " | " + money(group.weighted) + " | " +
+              (group.target === null ? "Not typed" : money(group.target)) + " | " + (group.coverage === null ? "" : F.ratio(group.coverage)) + " | " +
+              (group.target === null ? "" : money(group.gap)) + " |"
+          );
+        });
+      }
     }
     return lines.join("\n") + "\n";
   }
@@ -589,6 +628,17 @@
       result.owners.forEach(function (owner) {
         pad(["Owner", owner.name, "", owner.count, num(owner.amount), num(owner.usableAmount), "", num(owner.weighted), num(owner.target), num(owner.coverage), num(owner.gap)]);
       });
+      if (result.hasGroups) {
+        pad(["Group by", "Column", result.groupLabel]);
+        if (result.groupSplit && result.groupSplit.typedCount > 0) {
+          pad(["Group split", "Typed group figures, total", num(result.groupSplit.typedTotal), result.groupSplit.typedCount]);
+          pad(["Group split", "Left of the gap, with no group", num(result.groupSplit.rest), result.groupSplit.restCount]);
+          pad(["Group split", "Typed group figures over the gap", num(result.groupSplit.over)]);
+        }
+        result.groups.forEach(function (group) {
+          pad(["Group", group.name, "", group.count, num(group.amount), num(group.usableAmount), "", num(group.weighted), num(group.target), num(group.coverage), num(group.gap)]);
+        });
+      }
     }
     return rows;
   }
@@ -610,6 +660,7 @@
     reasonText: reasonText,
     lateNote: lateNote,
     ownerNote: ownerNote,
+    groupNote: groupNote,
     slipNote: slipNote,
     slipRows: slipRows,
     slipHeading: slipHeading,

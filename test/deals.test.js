@@ -124,13 +124,13 @@ test("cutting a name never leaves half of a two part character", () => {
 });
 
 for (const [headers, expected] of [
-  [["Deal", "Owner", "Stage", "Amount", "Close date", "Created date"], { amount: 3, stage: 2, close: 4, owner: 1, created: 5 }],
-  [["Opportunity Name", "Opportunity Owner", "Stage", "Amount", "Close Date", "Created Date"], { amount: 3, stage: 2, close: 4, owner: 1, created: 5 }],
-  [["Deal value", "Deal stage", "Expected close", "Assigned to", "Date added"], { amount: 0, stage: 1, close: 2, owner: 3, created: 4 }],
-  [["ARR", "Phase", "Closing", "Rep", "Opened"], { amount: 0, stage: 1, close: 2, owner: 3, created: 4 }],
-  [["Name", "Amount"], { amount: 1, stage: -1, close: -1, owner: -1, created: -1 }],
-  [["x", "y"], { amount: -1, stage: -1, close: -1, owner: -1, created: -1 }],
-  [[], { amount: -1, stage: -1, close: -1, owner: -1, created: -1 }],
+  [["Deal", "Owner", "Stage", "Amount", "Close date", "Created date"], { amount: 3, stage: 2, close: 4, owner: 1, created: 5, group: -1 }],
+  [["Opportunity Name", "Opportunity Owner", "Stage", "Amount", "Close Date", "Created Date"], { amount: 3, stage: 2, close: 4, owner: 1, created: 5, group: -1 }],
+  [["Deal value", "Deal stage", "Expected close", "Assigned to", "Date added"], { amount: 0, stage: 1, close: 2, owner: 3, created: 4, group: -1 }],
+  [["ARR", "Phase", "Closing", "Rep", "Opened"], { amount: 0, stage: 1, close: 2, owner: 3, created: 4, group: -1 }],
+  [["Name", "Amount"], { amount: 1, stage: -1, close: -1, owner: -1, created: -1, group: -1 }],
+  [["x", "y"], { amount: -1, stage: -1, close: -1, owner: -1, created: -1, group: -1 }],
+  [[], { amount: -1, stage: -1, close: -1, owner: -1, created: -1, group: -1 }],
 ]) {
   test(`columns are guessed from the headers ${JSON.stringify(headers)}`, () => {
     assert.deepEqual(D.guessColumns(headers), expected);
@@ -138,7 +138,7 @@ for (const [headers, expected] of [
 }
 
 test("guessing columns from something that is not a list of text gives no columns", () => {
-  const none = { amount: -1, stage: -1, close: -1, owner: -1, created: -1 };
+  const none = { amount: -1, stage: -1, close: -1, owner: -1, created: -1, group: -1 };
   assert.deepEqual(D.guessColumns(null), none);
   assert.deepEqual(D.guessColumns([5, null, {}]), none);
 });
@@ -161,7 +161,7 @@ test("reads deals with every column", () => {
   assert.deepEqual(read.deals, [
     { row: 2, amount: 12500, stage: "Proposal", owner: "Avery", closeDay: day(2027, 3, 31), createdDay: day(2027, 1, 5) },
   ]);
-  assert.deepEqual(read.has, { stage: true, close: true, owner: true, created: true });
+  assert.deepEqual(read.has, { stage: true, close: true, owner: true, created: true, group: false });
   assert.deepEqual(read.stages, ["Proposal"]);
 });
 
@@ -169,7 +169,7 @@ test("reads deals with only an amount column", () => {
   const read = readText("Amount\n100\n200\n");
   assert.equal(read.deals.length, 2);
   assert.deepEqual(read.deals[0], { row: 2, amount: 100, stage: "(no stage)", owner: "(no owner)", closeDay: null, createdDay: null });
-  assert.deepEqual(read.has, { stage: false, close: false, owner: false, created: false });
+  assert.deepEqual(read.has, { stage: false, close: false, owner: false, created: false, group: false });
 });
 
 test("a row with an amount or a date that cannot be read is counted and skipped", () => {
@@ -285,6 +285,62 @@ test("the limits are the ones the page states", () => {
   assert.equal(D.MAX_BYTES, 5 * 1024 * 1024);
   assert.equal(D.MAX_ROWS, 20000);
   assert.equal(D.MAX_STAGES, 30);
-  assert.deepEqual(D.FIELDS.map((field) => field.id), ["amount", "stage", "close", "owner", "created"]);
+  assert.deepEqual(D.FIELDS.map((field) => field.id), ["amount", "stage", "close", "owner", "created", "group"]);
   assert.deepEqual(D.FIELDS.filter((field) => field.required).map((field) => field.id), ["amount"]);
+});
+
+// The grouping column.
+for (const [headers, at] of [
+  [["Amount", "Segment"], 1],
+  [["Amount", "Sales Region"], 1],
+  [["Territory", "Amount"], 0],
+  [["Amount", "Product line"], 1],
+  [["Amount", "Industry"], 1],
+  [["Amount", "Team"], 1],
+  [["Amount", "Steam"], -1],
+  [["Amount", "Notes"], -1],
+  [["Product amount", "Stage"], -1],
+]) {
+  test(`the grouping column guessed from ${JSON.stringify(headers)} is ${at}`, () => {
+    assert.equal(D.guessColumns(headers).group, at);
+  });
+}
+
+test("a deal carries its group when a grouping column is picked, and a blank cell is unassigned", () => {
+  const read = readText("Amount,Segment\n100,Enterprise\n200,\n300,  \n400,  Mid   market \n");
+  assert.equal(read.ok, true);
+  assert.equal(read.has.group, true);
+  assert.deepEqual(read.deals.map((deal) => deal.group), ["Enterprise", "(unassigned)", "(unassigned)", "Mid market"]);
+  assert.equal(D.NO_GROUP, "(unassigned)");
+});
+
+test("any column can be the grouping, even one that is already used for something else", () => {
+  const parsed = table("Deal,Amount,Stage,Owner\nA,100,Proposal,Avery\nB,200,Discovery,Jordan\n");
+  const byStage = D.read(parsed, { amount: 1, stage: 2, owner: 3, group: 2 });
+  assert.deepEqual(byStage.deals.map((deal) => [deal.stage, deal.group]), [["Proposal", "Proposal"], ["Discovery", "Discovery"]]);
+  const byName = D.read(parsed, { amount: 1, group: 0 });
+  assert.deepEqual(byName.deals.map((deal) => deal.group), ["A", "B"]);
+  const byAmount = D.read(parsed, { amount: 1, group: 1 });
+  assert.deepEqual(byAmount.deals.map((deal) => deal.group), ["100", "200"]);
+});
+
+test("without a grouping column a deal has no group at all, so nothing changes for a file read the old way", () => {
+  const parsed = table("Amount,Segment\n100,Enterprise\n");
+  const read = D.read(parsed, { amount: 0 });
+  assert.equal(read.has.group, false);
+  assert.equal("group" in read.deals[0], false);
+  for (const bad of [5, -2, 1.5, "1", null, NaN]) assert.equal(D.read(parsed, { amount: 0, group: bad }).has.group, false);
+});
+
+test("a hostile or very long group name is cut to one plain line, and odd names stay plain text", () => {
+  const read = readText('Amount,Segment\n100,"line one\nline two"\n200,' + "x".repeat(500) + "\n300,__proto__\n400,=1+1\n");
+  assert.deepEqual(read.deals.map((deal) => deal.group), ["line one line two", "x".repeat(60), "__proto__", "=1+1"]);
+  assert.equal({}.polluted, undefined);
+});
+
+test("a grouping column with a different value on every row is still read", () => {
+  const rows = Array.from({ length: 2000 }, (_, i) => "100,Group " + i).join("\n");
+  const read = readText("Amount,Segment\n" + rows + "\n");
+  assert.equal(read.ok, true);
+  assert.equal(new Set(read.deals.map((deal) => deal.group)).size, 2000);
 });
