@@ -47,6 +47,30 @@
 
   var esc = escapeMarkdown;
 
+  // A small number written out in plain digits, with `extra` digits kept
+  // after its first one that is not a zero, and at least `least` decimals
+  // looked at. A number too small to write out is left in scientific form.
+  function digits(value, extra, least) {
+    var places = Math.max(least, Math.ceil(-Math.log(value) / Math.LN10) + extra);
+    if (places > 20) return value.toExponential(2);
+    var text = value.toFixed(places);
+    return text.indexOf(".") === -1 ? text : text.replace(/0+$/, "").replace(/\.$/, "");
+  }
+
+  // A win rate percent as the fraction the arithmetic uses: 25 is "0.25".
+  // A rate far below 1% keeps enough decimals that it never reads as zero.
+  function rateText(percent) {
+    if (typeof percent !== "number" || !isFinite(percent) || percent < 0) return "";
+    return percent === 0 ? "0" : digits(percent / 100, 2, 3);
+  }
+
+  // A win rate as a percent. One decimal place from 1% up, as everywhere
+  // else, and enough decimals below 1% that a small rate is not shown as 0%.
+  function percentText(value, F) {
+    if (typeof value !== "number" || !isFinite(value) || value < 0) return "";
+    return value === 0 || value >= 1 ? F.percent(value) : digits(value, 1, 1) + "%";
+  }
+
   // "in 4 days", "today" or "3 days ago".
   function dayDistance(days, F) {
     if (days === 0) return "today";
@@ -94,7 +118,7 @@
     if (rate === 0)
       return "At a 0% win rate no amount of pipeline is enough, because none of it closes. Check the win rate.";
     var text =
-      "The coverage you need is 1 divided by your win rate: 1 / " + (Math.round(rate * 10) / 1000) + " = " +
+      "The coverage you need is 1 divided by your win rate: 1 / " + rateText(rate) + " = " +
       F.ratio(result.neededCoverage) + ". The popular \"3x\" rule is only right at a 33.3% win rate.";
     if (Math.abs(rate - 100 / 3) < 0.05) return text + " That is your win rate, so 3x happens to fit.";
     return rate < 100 / 3
@@ -149,7 +173,7 @@
         ? "No amount is enough at a 0% win rate"
         : result.neededCoverage === null
           ? NEEDS_MORE
-          : F.ratio(result.neededCoverage) + " at a " + F.percent(inputs.winRate) + " win rate",
+          : F.ratio(result.neededCoverage) + " at a " + percentText(inputs.winRate, F) + " win rate",
       num(result.neededCoverage)
     );
     row(deals ? "Weighted pipeline (by stage)" : "Weighted pipeline (open pipeline x win rate)", money(result.weighted), num(result.weighted));
@@ -457,7 +481,7 @@
       result.stages.forEach(function (stage) {
         lines.push(
           "| " + esc(stage.name) + " | " + F.count(stage.count) + " | " + money(stage.amount) + " | " + money(stage.usableAmount) + " | " +
-            (stage.rate === null ? NEEDS_MORE : F.percent(stage.rate)) + " | " + money(stage.weighted) + " |"
+            (stage.rate === null ? NEEDS_MORE : percentText(stage.rate, F)) + " | " + money(stage.weighted) + " |"
         );
       });
       lines.push("", "### Pipeline that cannot close in time", "", lateNote(result, currency, F));
@@ -472,7 +496,7 @@
           result.next.stages.forEach(function (stage) {
             lines.push(
               "| " + esc(stage.name) + " | " + F.count(stage.count) + " | " + money(stage.amount) + " | " +
-                (stage.rate === null ? NEEDS_MORE : F.percent(stage.rate)) + " | " + money(stage.weighted) + " |"
+                (stage.rate === null ? NEEDS_MORE : percentText(stage.rate, F)) + " | " + money(stage.weighted) + " |"
             );
           });
         }
@@ -576,6 +600,8 @@
     REASONS: REASONS,
     CSV_HEADERS: CSV_HEADERS,
     escapeMarkdown: escapeMarkdown,
+    rateText: rateText,
+    percentText: percentText,
     dayDistance: dayDistance,
     verdict: verdict,
     coverageNote: coverageNote,

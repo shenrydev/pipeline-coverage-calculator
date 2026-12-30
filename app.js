@@ -241,7 +241,7 @@
       cell(row, F.count(stage.count));
       cell(row, money(stage.amount));
       cell(row, money(stage.usableAmount));
-      cell(row, stage.rate === null ? Report.NEEDS_MORE : F.percent(stage.rate) + (stage.rateIsOwn ? "" : " (overall)"));
+      cell(row, stage.rate === null ? Report.NEEDS_MORE : Report.percentText(stage.rate, F) + (stage.rateIsOwn ? "" : " (overall)"));
       cell(row, money(stage.weighted));
       stageBody.appendChild(row);
     });
@@ -255,7 +255,7 @@
     var nextStages = result.next ? result.next.stages : [];
     byId("next-stage-wrap").hidden = nextStages.length === 0;
     fillRows("next-stage-rows", nextStages.map(function (stage) {
-      return [stage.name, F.count(stage.count), money(stage.amount), stage.rate === null ? Report.NEEDS_MORE : F.percent(stage.rate), money(stage.weighted)];
+      return [stage.name, F.count(stage.count), money(stage.amount), stage.rate === null ? Report.NEEDS_MORE : Report.percentText(stage.rate, F), money(stage.weighted)];
     }));
 
     var flags = result.flags;

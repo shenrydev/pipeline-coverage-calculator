@@ -588,3 +588,34 @@ test("the owner note is empty without an owner column, and has no split rows in 
   assert.equal(R.buildCsvRows(exampleResult(), "USD", F).filter((row) => row[0] === "Owner split").length, 0);
   assert.doesNotMatch(R.buildSummary(exampleResult(), "USD", F), /even share of the rest/);
 });
+
+// A very small win rate is still written with digits that mean something.
+for (const [winRate, fraction, multiple, percent] of [
+  [0.04, "0.0004", "2500.0x", "0.04%"],
+  [0.004, "0.00004", "25000.0x", "0.004%"],
+  [0.05, "0.0005", "2000.0x", "0.05%"],
+  [0.5, "0.005", "200.0x", "0.5%"],
+  [3.33, "0.0333", "30.0x", "3.3%"],
+  [0.000001, "0.00000001", "100000000.0x", "0.000001%"],
+  [12.5, "0.125", "8.0x", "12.5%"],
+  [100, "1", "1.0x", "100%"],
+]) {
+  test(`a ${winRate}% win rate is written as 1 / ${fraction}, never as 1 / 0`, () => {
+    const result = quick({ winRate });
+    const note = R.coverageNote(result, F);
+    assert.ok(note.startsWith("The coverage you need is 1 divided by your win rate: 1 / " + fraction + " = " + multiple + ". "), note);
+    assert.doesNotMatch(note, /1 \/ 0 |e-/);
+    const row = R.measures(result, "USD", F).find((item) => item.label === "Coverage you need (1 / win rate)");
+    assert.equal(row.text, multiple + " at a " + percent + " win rate");
+  });
+}
+
+test("a win rate so small that it rounds to nothing is still not written as zero", () => {
+  assert.equal(R.rateText(1e-30), "1.00e-32");
+  assert.equal(R.rateText(25), "0.25");
+  assert.equal(R.rateText(0), "0");
+  assert.equal(R.percentText(0, F), "0%");
+  assert.equal(R.percentText(0.96, F), "0.96%");
+  assert.equal(R.percentText(1e-30, F), "1.00e-30%");
+  assert.equal(R.percentText(null, F), "");
+});
