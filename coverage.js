@@ -7,6 +7,10 @@
   var MAX_DAYS = 3660;
   var MAX_OWNERS = 50;
   var OTHER_OWNERS = "All other owners";
+  var MAX_GROUPS = 50;
+  var OTHER_GROUPS = "All other groups";
+  // The group of a deal whose cell in the grouping column was blank.
+  var NO_GROUP = "(unassigned)";
   // The most flagged deals listed one by one. The counts cover all of them.
   var MAX_FLAGGED = 25;
 
@@ -105,7 +109,8 @@
   //   periodDays  the length of a full period in days. The next period starts
   //               the day after this one ends and runs that many days.
   //   nextTarget  the target for the next period.
-  // loaded: null, or { deals, stageRates, stageSlips, ownerTargets, hasOwner }
+  // loaded: null, or { deals, stageRates, stageSlips, ownerTargets, hasOwner,
+  //                    groupTargets, hasGroup }
   //   deals         the list from deals.js
   //   stageRates    a Map from stage name to a win rate percent. A stage that
   //                 is not in it uses the overall win rate.
@@ -114,6 +119,13 @@
   //   ownerTargets  a Map from owner name to the amount that owner still has
   //                 to close. An owner that is not in it gets an even share
   //                 of what the typed figures leave of the gap.
+  //   groupTargets  a Map from group name to the amount that group still has
+  //                 to close. A group that is not in it has no figure, so it
+  //                 gets no coverage and no gap: the gap is never split
+  //                 between groups, because nothing says how it divides.
+  //   hasGroup      true when the deals carry a group, from a column the
+  //                 person picked.
+  //   groupLabel    the header of that column, to name the table.
   function calculate(inputs, loaded) {
     var source = inputs || {};
     var target = clean(source.target, MAX_MONEY);
@@ -165,6 +177,10 @@
       owners: [],
       hasOwners: false,
       ownerSplit: null,
+      groups: [],
+      hasGroups: false,
+      groupSplit: null,
+      groupLabel: "",
       slip: null,
       next: null,
     };
@@ -190,6 +206,8 @@
       var stageRates = loaded.stageRates;
       var stageMap = new Map();
       var ownerMap = new Map();
+      var hasGroup = loaded.hasGroup === true;
+      var groupMap = new Map();
       open = 0;
       usable = 0;
       deals.forEach(function (deal) {
@@ -264,19 +282,32 @@
           owner = bucket(ownerName);
           ownerMap.set(ownerName, owner);
         }
-        owner.count++;
-        owner.amount += value;
+        // A deal counts once for its owner and once for its group, with the
+        // same rules for both.
+        var holders = [owner];
+        if (hasGroup) {
+          var groupName = typeof deal.group === "string" && deal.group !== "" ? deal.group : NO_GROUP;
+          var group = groupMap.get(groupName);
+          if (!group) {
+            group = bucket(groupName);
+            groupMap.set(groupName, group);
+          }
+          holders.push(group);
+        }
+        holders.forEach(function (holder) {
+          holder.count++;
+          holder.amount += value;
+          if (late) return;
+          holder.usableAmount += value;
+          if (stage.rate === null) holder.weightedKnown = false;
+          else holder.weighted += (value * stage.rate) / 100;
+        });
 
         if (!late) {
           usable += value;
           stage.usableCount++;
           stage.usableAmount += value;
-          owner.usableAmount += value;
-          if (stage.rate === null) owner.weightedKnown = false;
-          else {
-            stage.weighted += (value * stage.rate) / 100;
-            owner.weighted += (value * stage.rate) / 100;
-          }
+          if (stage.rate !== null) stage.weighted += (value * stage.rate) / 100;
         } else if (next) {
           // A deal that cannot close in this period starts the next one when
           // its close date falls inside it. Any other is counted as beyond.
@@ -378,6 +409,35 @@
             under: restCount === 0 ? Math.max(0, remaining - typedTotal) : 0,
           };
       }
+
+      if (hasGroup) {
+        // A group has a figure only when one is typed for it. The same math
+        // as an owner row then applies. Nothing is shared out between groups.
+        var groups = ranked(groupMap, MAX_GROUPS, OTHER_GROUPS);
+        var groupTyped = 0;
+        var groupTotal = 0;
+        groups.forEach(function (group) {
+          var typedGroup = group.lumped ? null : lookup(loaded.groupTargets, group.name);
+          if (typedGroup !== null) {
+            groupTyped++;
+            groupTotal += typedGroup;
+          }
+          settle(group, typedGroup, typedGroup !== null);
+        });
+        result.groups = groups;
+        result.hasGroups = true;
+        // The header of the column picked, kept only to name the table.
+        result.groupLabel = typeof loaded.groupLabel === "string" && loaded.groupLabel !== "" ? loaded.groupLabel : "Group";
+        if (remaining !== null)
+          result.groupSplit = {
+            typedCount: groupTyped,
+            typedTotal: groupTotal,
+            restCount: groups.length - groupTyped,
+            // What the typed figures leave of the gap, assigned to no group.
+            rest: Math.max(0, remaining - groupTotal),
+            over: Math.max(0, groupTotal - remaining),
+          };
+      }
     } else {
       open = clean(source.open, MAX_MONEY);
       usable = open;
@@ -432,6 +492,9 @@
     MAX_OWNERS: MAX_OWNERS,
     MAX_FLAGGED: MAX_FLAGGED,
     OTHER_OWNERS: OTHER_OWNERS,
+    MAX_GROUPS: MAX_GROUPS,
+    OTHER_GROUPS: OTHER_GROUPS,
+    NO_GROUP: NO_GROUP,
     // The one win rate at which the "3x" rule of thumb is right.
     THREE_X_WIN_RATE: 100 / 3,
     clean: clean,

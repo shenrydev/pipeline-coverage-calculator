@@ -781,3 +781,124 @@ test("the next period and the what-if leave the figures for this period alone", 
   assert.deepEqual(both.late, plain.late);
   assert.deepEqual(both.owners, plain.owners);
 });
+
+// Groups: any column of the file, such as segment or region.
+const grouped = (deals, extra, inputs) => withDeals(deals, Object.assign({ hasGroup: true, groupLabel: "Segment", groupTargets: new Map() }, extra), inputs);
+
+test("without a grouping column there are no groups, and nothing else changes", () => {
+  const deals = [deal({ group: "West" }), deal({ amount: 50000 })];
+  const plain = withDeals(deals);
+  assert.equal(plain.hasGroups, false);
+  assert.deepEqual(plain.groups, []);
+  assert.equal(plain.groupSplit, null);
+  assert.equal(plain.groupLabel, "");
+  const withGroups = grouped(deals);
+  for (const key of Object.keys(plain)) {
+    if (["groups", "hasGroups", "groupSplit", "groupLabel"].includes(key)) continue;
+    assert.deepEqual(withGroups[key], plain[key], key);
+  }
+});
+
+test("groups are listed by open pipeline, largest first, with the same usable and weighted math as owners", () => {
+  const r = grouped([
+    deal({ group: "West", owner: "West" }),
+    deal({ group: "East", owner: "East", amount: 300000 }),
+    deal({ group: "West", owner: "West", amount: 50000, closeDay: END + 5 }),
+    deal({ group: "East", owner: "East", amount: 20000, stage: "Late" }),
+  ], { stageRates: new Map([["Late", 80]]) });
+  assert.deepEqual(r.groups.map((group) => [group.name, group.count, group.amount, group.usableAmount, group.weighted]), [
+    ["East", 2, 320000, 320000, 91000],
+    ["West", 2, 150000, 100000, 25000],
+  ]);
+  // The same deals keyed by owner give the same four figures.
+  r.groups.forEach((group, index) => {
+    for (const key of ["name", "count", "amount", "usableAmount", "weighted"]) assert.equal(group[key], r.owners[index][key], key);
+  });
+  assert.equal(r.groups.reduce((sum, group) => sum + group.weighted, 0), r.weighted);
+  assert.equal(r.groups.reduce((sum, group) => sum + group.usableAmount, 0), r.usable);
+});
+
+test("with no group figure typed, no group gets a share of the gap, a coverage or an expected gap", () => {
+  const r = grouped([deal({ group: "West" }), deal({ group: "East" })]);
+  r.groups.forEach((group) => {
+    assert.equal(group.target, null);
+    assert.equal(group.targetIsOwn, false);
+    assert.equal(group.coverage, null);
+    assert.equal(group.gap, null);
+    assert.equal("weightedKnown" in group, false);
+  });
+  assert.deepEqual(r.groupSplit, { typedCount: 0, typedTotal: 0, restCount: 2, rest: 620000, over: 0 });
+});
+
+test("a typed group figure gives that group coverage and a gap by the owner math, and leaves the others with none", () => {
+  const deals = [deal({ group: "West", owner: "West" }), deal({ group: "East", owner: "East", amount: 300000 })];
+  const r = grouped(deals, { groupTargets: new Map([["West", 50000]]), ownerTargets: new Map([["West", 50000]]) });
+  const west = r.groups.find((group) => group.name === "West");
+  const east = r.groups.find((group) => group.name === "East");
+  assert.equal(west.target, 50000);
+  assert.equal(west.targetIsOwn, true);
+  assert.equal(west.coverage, 2);
+  assert.equal(west.gap, 25000);
+  const owner = r.owners.find((entry) => entry.name === "West");
+  assert.equal(west.coverage, owner.coverage);
+  assert.equal(west.gap, owner.gap);
+  assert.equal(east.target, null);
+  assert.equal(east.coverage, null);
+  assert.equal(east.gap, null);
+  assert.deepEqual(r.groupSplit, { typedCount: 1, typedTotal: 50000, restCount: 1, rest: 570000, over: 0 });
+});
+
+test("typed group figures over the gap are measured, and a group figure of zero gives no coverage", () => {
+  const deals = [deal({ group: "West" }), deal({ group: "East" })];
+  const over = grouped(deals, { groupTargets: new Map([["West", 500000], ["East", 200000]]) });
+  assert.deepEqual(over.groupSplit, { typedCount: 2, typedTotal: 700000, restCount: 0, rest: 0, over: 80000 });
+  const zero = grouped(deals, { groupTargets: new Map([["West", 0]]) });
+  assert.equal(zero.groups.find((group) => group.name === "West").coverage, null);
+  assert.equal(zero.groups.find((group) => group.name === "West").gap, 0);
+});
+
+test("a deal with a blank, missing or odd group goes in the unassigned group", () => {
+  const r = grouped([deal({ group: "" }), deal({}), deal({ group: 5 }), deal({ group: null }), deal({ group: "(unassigned)" }), deal({ group: "West", amount: 1 })]);
+  assert.deepEqual(r.groups.map((group) => [group.name, group.count]), [["(unassigned)", 5], ["West", 1]]);
+  assert.equal(C.NO_GROUP, "(unassigned)");
+  assert.equal(C.NO_GROUP, require("../deals.js").NO_GROUP);
+});
+
+test("past 50 groups, the smallest are added together in one row that takes no figure", () => {
+  const deals = Array.from({ length: 70 }, (_, i) => deal({ group: "Group " + String(i).padStart(2, "0"), amount: 1000 * (70 - i) }));
+  const r = grouped(deals, { groupTargets: new Map([["All other groups", 5], ["Group 69", 7], ["Group 00", 9]]) });
+  assert.equal(r.groups.length, 50);
+  const last = r.groups[49];
+  assert.equal(last.name, "All other groups");
+  assert.equal(last.lumped, 21);
+  assert.equal(last.target, null);
+  assert.equal(r.groups[0].target, 9);
+  assert.equal(r.groups.reduce((sum, group) => sum + group.amount, 0), r.open);
+  assert.equal(r.groupSplit.typedCount, 1);
+});
+
+test("a group's weighted pipeline is unknown when a stage has no rate, and its gap waits for one", () => {
+  const r = grouped([deal({ group: "West" })], { groupTargets: new Map([["West", 50000]]) }, { winRate: null });
+  assert.equal(r.groups[0].weighted, null);
+  assert.equal(r.groups[0].coverage, 2);
+  assert.equal(r.groups[0].gap, null);
+});
+
+test("with no target, groups still show their pipeline and a typed figure still works", () => {
+  const r = grouped([deal({ group: "West" })], { groupTargets: new Map([["West", 50000]]) }, { target: null });
+  assert.equal(r.groupSplit, null);
+  assert.equal(r.groups[0].usableAmount, 100000);
+  assert.equal(r.groups[0].coverage, 2);
+});
+
+test("group names that match built-in property names are kept as plain names, and bad figures are ignored", () => {
+  const r = grouped(
+    [deal({ group: "__proto__" }), deal({ group: "constructor", amount: 5 }), deal({ group: "toString", amount: 4 })],
+    { groupTargets: new Map([["__proto__", 1000], ["constructor", -5], ["toString", "abc"]]) }
+  );
+  assert.deepEqual(r.groups.map((group) => [group.name, group.target]), [["__proto__", 1000], ["constructor", null], ["toString", null]]);
+  assert.equal({}.polluted, undefined);
+  const noMap = grouped([deal({ group: "West" })], { groupTargets: { West: 5 } });
+  assert.equal(noMap.groups[0].target, null);
+  assert.equal(grouped([deal({ group: "West" })], { groupLabel: 7 }).groupLabel, "Group");
+});
