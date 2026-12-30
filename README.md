@@ -12,7 +12,7 @@ It runs entirely in your browser. No signup, no API keys, no tracking.
 
 ## Screenshot
 
-[![The results for the made-up example: the line "Short by $221,950. You need 26 more deals created by Feb 19, 2027.", four figures, the four output buttons, a bar chart of target, closed won, weighted pipeline and gap, a table of the same numbers, and the slippage what-if with the line "Short by $301,560. You need 35 more deals created by Feb 19, 2027." beside the first](screenshot.png)](https://shenrydev.github.io/pipeline-coverage-calculator/)
+[![The results for the made-up example: the line "Short by $221,950. You need 26 more deals created by Feb 19, 2027.", four figures, the four output buttons, a bar chart of target, closed won, weighted pipeline and gap, a table of the same numbers, the coverage needed worked backwards from the overall win rate and from the stage win rates, and the slippage what-if with the line "Short by $301,560. You need 35 more deals created by Feb 19, 2027." beside the first](screenshot.png)](https://shenrydev.github.io/pipeline-coverage-calculator/)
 
 The built-in example, with made-up numbers and deals, at 1280 pixels wide.
 
@@ -34,7 +34,7 @@ The built-in example, with made-up numbers and deals, at 1280 pixels wide.
 - **By owner:** when the file has an owner column. What is still to close is split evenly. Type an owner's own figure and the rest is split again between the other owners, so the owners always add up to the gap. If the typed figures add up to more than the gap, the page says by how much.
 - **By segment, region or any other column:** pick any column of the deals file as a grouping. Each group shows its deals, usable pipeline and weighted pipeline, worked out the same way as for an owner. A blank cell goes in a group named (unassigned). The gap is not split between groups, because nothing in the file says how your target divides. Type what a group still has to close to see its coverage and its expected gap.
 - **A chart and a table:** target, closed won, weighted pipeline and gap as bars, with the same numbers in a table under it.
-- **Copy summary as Markdown, Download results as CSV, Print:** for a doc, a sheet or a meeting. The what-if, the next period and the groups are in all three. The example prints on three pages.
+- **Copy summary as Markdown, Download results as CSV, Print:** for a doc, a sheet or a meeting. The what-if, the next period and the groups are in all three. The example prints on four pages.
 - **Copy link to these inputs:** a link that opens the page with the same quick numbers, with the push out percent, the period length and the next target when you typed them. Deals are never put in a link, and a link made by an earlier version still opens.
 - **Load an example and Clear:** try it with made-up numbers and 40 made-up deals in three made-up segments, then start again.
 - **Keyboard and screen reader friendly:** every field has a label, messages are announced, and wide tables scroll inside their own box. It works on a screen 360 pixels wide.
@@ -246,7 +246,7 @@ Needs Node 20 or newer. No install step.
 node --test
 ```
 
-There are 547 tests. They run on Linux and Windows on every push.
+There are 635 tests. They run on Linux and Windows on every push.
 
 ## Files
 
