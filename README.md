@@ -30,7 +30,7 @@ The built-in example, with made-up numbers and deals, at 1280 pixels wide.
 - **Win rate for each stage:** an editable table. A stage left blank uses your overall win rate. The example's stage rates are made up and labelled as examples.
 - **Pipeline that cannot close in time:** deals with a close date after the period ends, or created so recently that an average cycle runs past the end. They are shown on their own and left out of usable coverage.
 - **Deals to check:** a close date that has passed, no close date, or no amount, with the row in the file for each.
-- **By owner:** when the file has an owner column. What is still to close is split evenly, unless you type an owner's own figure.
+- **By owner:** when the file has an owner column. What is still to close is split evenly. Type an owner's own figure and the rest is split again between the other owners, so the owners always add up to the gap. If the typed figures add up to more than the gap, the page says by how much.
 - **A chart and a table:** target, closed won, weighted pipeline and gap as bars, with the same numbers in a table under it.
 - **Copy summary as Markdown, Download results as CSV, Print:** for a doc, a sheet or a meeting. The what-if and the next period are in all three. The example prints on three pages.
 - **Copy link to these inputs:** a link that opens the page with the same quick numbers, with the push out percent, the period length and the next target when you typed them. Deals are never put in a link, and a link made by an earlier version still opens.
@@ -85,7 +85,7 @@ The file `sample-deals.csv` in this repository is the example's 40 deals. You ca
 - **Cannot close in time:** the close date is after the period ends, or the created date + the average sales cycle is after the period ends.
 - **Deals to check** stay in usable pipeline. A deal with no amount counts as zero.
 - **New deals close at your overall win rate**, not a stage rate, because a deal that does not exist yet has no stage.
-- **By owner:** coverage = the owner's usable pipeline / what the owner still has to close. Expected gap = what the owner still has to close - the owner's weighted pipeline.
+- **By owner:** coverage = the owner's usable pipeline / what the owner still has to close. Expected gap = what the owner still has to close - the owner's weighted pipeline. A figure you type for an owner comes off the gap first, and what is left is split evenly between the owners with no figure of their own.
 - **Slippage what-if:** the percent is your own assumption. It comes off usable pipeline evenly within a stage, so the weighted pipeline falls by the same share. The short answer at the top, the four figures, the chart and the by owner table stay as they are, and the what-if sits beside them.
 - **Next period:** a deal set aside as created too recently counts only if its close date is inside the next period. A deal with a close date after the next period, or with none in it, is counted and left out.
 - **Edge cases:** at a 0% win rate the page says no amount of pipeline is enough. With no target, or a target of zero, it asks for one. When closed won has reached the target, it says the target is met.

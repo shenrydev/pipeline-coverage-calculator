@@ -285,6 +285,7 @@
     byId("flags-more").textContent = flags.more > 0 ? "And " + F.plural(flags.more, "more deal", "more deals") + " not listed here." : "";
 
     byId("owner-results").hidden = !result.hasOwners;
+    byId("owners-note").textContent = Report.ownerNote(result, currency(), F);
     result.owners.forEach(function (owner, index) {
       var cells = state.ownerCells[index];
       cells.count.textContent = F.count(owner.count);

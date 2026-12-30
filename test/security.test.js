@@ -776,9 +776,26 @@ test("an owner's own figure replaces their even share", () => {
   page.click("load-example");
   assert.equal(page.get("owner-rows").children[0].textContent, "Priya10$321,000$105,400Amount still to close for Priya2.1x$49,600");
   assert.equal(page.get("owner-target-0").placeholder, "155000");
+  assert.equal(page.text("owners-note"), "The $620,000 still to close is split evenly between the 4 owners in the file. Type an owner's own figure to replace their share.");
   page.typeIn("owner-target-0", "100,000");
   assert.equal(page.get("owner-rows").children[0].textContent, "Priya10$321,000$105,400Amount still to close for Priya3.2x$0");
-  assert.equal(page.get("owner-rows").children[1].textContent, "Avery10$330,000$111,500Amount still to close for Avery2.1x$43,500");
+  // The other three now share what is left: (620,000 - 100,000) / 3.
+  assert.equal(page.get("owner-rows").children[1].textContent, "Avery10$330,000$111,500Amount still to close for Avery1.9x$61,833");
+  assert.equal(page.get("owner-target-1").placeholder, "173333");
+  assert.equal(page.text("owners-note"), "You typed $100,000 for 1 owner. The $520,000 that is left of the $620,000 still to close is split evenly between the other 3 owners: $173,333 each.");
+});
+
+test("one owner's figure above the others' share re-splits the rest, and figures over the gap are called out", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.typeIn("owner-target-0", "400000");
+  assert.deepEqual([1, 2, 3].map((i) => page.get("owner-target-" + i).placeholder), ["73333", "73333", "73333"]);
+  page.typeIn("owner-target-1", "300000");
+  assert.deepEqual([2, 3].map((i) => page.get("owner-target-" + i).placeholder), ["0", "0"]);
+  assert.equal(
+    page.text("owners-note"),
+    "You typed $700,000 for 2 owners. That is $80,000 more than the $620,000 still to close. Nothing is left to split, so the other 2 owners have $0 to close. Check the figures."
+  );
 });
 
 test("clearing empties every field and takes the deals away", () => {

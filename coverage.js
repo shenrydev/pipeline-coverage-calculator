@@ -36,6 +36,44 @@
     to.amount += amount;
   }
 
+  // One owner's share of the deals, as the deals are read.
+  function bucket(name) {
+    return { name: name, count: 0, amount: 0, usableAmount: 0, weighted: 0, weightedKnown: true };
+  }
+
+  // The buckets of a Map as a list, largest open pipeline first. Past `max`
+  // of them, the smallest are added together in one row named `otherName`.
+  function ranked(map, max, otherName) {
+    var list = Array.from(map.values()).sort(function (a, b) {
+      return b.amount - a.amount || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    });
+    if (list.length > max) {
+      var rest = list.slice(max - 1);
+      list = list.slice(0, max - 1);
+      var other = bucket(otherName);
+      other.lumped = rest.length;
+      rest.forEach(function (entry) {
+        other.count += entry.count;
+        other.amount += entry.amount;
+        other.usableAmount += entry.usableAmount;
+        other.weighted += entry.weighted;
+        if (!entry.weightedKnown) other.weightedKnown = false;
+      });
+      list.push(other);
+    }
+    return list;
+  }
+
+  // Coverage and expected gap for one row, against what it still has to close.
+  function settle(entry, target, isOwn) {
+    entry.target = target;
+    entry.targetIsOwn = isOwn;
+    if (!entry.weightedKnown) entry.weighted = null;
+    entry.coverage = target !== null && target > 0 ? entry.usableAmount / target : null;
+    entry.gap = target === null || entry.weighted === null ? null : Math.max(0, target - entry.weighted);
+    delete entry.weightedKnown;
+  }
+
   // Where a weighted pipeline lands against the target, and the new pipeline
   // and deals it takes to close what is left. Used once for the pipeline as
   // it stands and once more for the slippage what-if.
@@ -74,7 +112,8 @@
   //   stageSlips    a Map from stage name to a push out percent. A stage that
   //                 is not in it uses the overall percent.
   //   ownerTargets  a Map from owner name to the amount that owner still has
-  //                 to close. An owner that is not in it gets an even share.
+  //                 to close. An owner that is not in it gets an even share
+  //                 of what the typed figures leave of the gap.
   function calculate(inputs, loaded) {
     var source = inputs || {};
     var target = clean(source.target, MAX_MONEY);
@@ -125,6 +164,7 @@
       stages: [],
       owners: [],
       hasOwners: false,
+      ownerSplit: null,
       slip: null,
       next: null,
     };
@@ -221,7 +261,7 @@
 
         var owner = ownerMap.get(ownerName);
         if (!owner) {
-          owner = { name: ownerName, count: 0, amount: 0, usableAmount: 0, weighted: 0, weightedKnown: true };
+          owner = bucket(ownerName);
           ownerMap.set(ownerName, owner);
         }
         owner.count++;
@@ -304,34 +344,39 @@
       });
 
       if (loaded.hasOwner) {
-        var owners = Array.from(ownerMap.values()).sort(function (a, b) {
-          return b.amount - a.amount || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-        });
-        if (owners.length > MAX_OWNERS) {
-          var rest = owners.slice(MAX_OWNERS - 1);
-          owners = owners.slice(0, MAX_OWNERS - 1);
-          var other = { name: OTHER_OWNERS, count: 0, amount: 0, usableAmount: 0, weighted: 0, weightedKnown: true, lumped: rest.length };
-          rest.forEach(function (owner) {
-            other.count += owner.count;
-            other.amount += owner.amount;
-            other.usableAmount += owner.usableAmount;
-            other.weighted += owner.weighted;
-            if (!owner.weightedKnown) other.weightedKnown = false;
-          });
-          owners.push(other);
-        }
-        var share = remaining === null || owners.length === 0 ? null : remaining / owners.length;
+        var owners = ranked(ownerMap, MAX_OWNERS, OTHER_OWNERS);
+        // What each owner typed comes off the gap first. What is left is
+        // split evenly between the owners with no figure of their own.
+        var typedCount = 0;
+        var typedTotal = 0;
         owners.forEach(function (owner) {
-          var typedTarget = owner.lumped ? null : lookup(loaded.ownerTargets, owner.name);
-          owner.target = typedTarget === null ? share : typedTarget;
-          owner.targetIsOwn = typedTarget !== null;
-          if (!owner.weightedKnown) owner.weighted = null;
-          owner.coverage = owner.target !== null && owner.target > 0 ? owner.usableAmount / owner.target : null;
-          owner.gap = owner.target === null || owner.weighted === null ? null : Math.max(0, owner.target - owner.weighted);
-          delete owner.weightedKnown;
+          owner.typed = owner.lumped ? null : lookup(loaded.ownerTargets, owner.name);
+          if (owner.typed !== null) {
+            typedCount++;
+            typedTotal += owner.typed;
+          }
+        });
+        var restCount = owners.length - typedCount;
+        var rest = remaining === null ? null : Math.max(0, remaining - typedTotal);
+        var share = rest === null || restCount === 0 ? null : rest / restCount;
+        owners.forEach(function (owner) {
+          settle(owner, owner.typed === null ? share : owner.typed, owner.typed !== null);
+          delete owner.typed;
         });
         result.owners = owners;
         result.hasOwners = true;
+        if (remaining !== null)
+          result.ownerSplit = {
+            typedCount: typedCount,
+            typedTotal: typedTotal,
+            restCount: restCount,
+            rest: rest,
+            share: share,
+            // More was typed than there is left to close.
+            over: Math.max(0, typedTotal - remaining),
+            // Every owner has a figure, and together they fall short of the gap.
+            under: restCount === 0 ? Math.max(0, remaining - typedTotal) : 0,
+          };
       }
     } else {
       open = clean(source.open, MAX_MONEY);

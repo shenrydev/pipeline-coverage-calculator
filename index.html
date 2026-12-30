@@ -397,10 +397,7 @@
 
             <div id="owner-results" hidden>
               <h3 id="owners-title">By owner</h3>
-              <p class="help" id="owners-note">
-                What is still to close is split evenly between the owners in the file. Type an
-                owner's own figure to replace their share.
-              </p>
+              <p class="help" id="owners-note" role="status"></p>
               <div class="table-wrap" tabindex="0" role="region" aria-labelledby="owners-title">
                 <table id="owner-table" class="wide" aria-labelledby="owners-title">
                   <thead>
@@ -438,7 +435,7 @@
           <li><strong>Slippage what-if</strong>: pipeline left = usable pipeline x (1 - the push out percent). With deals loaded this is done stage by stage, with a stage's own percent when you typed one, and the weighted pipeline, expected landing and new deals are worked out again from what is left. The percent is your own assumption.</li>
           <li><strong>Next period</strong>: it starts the day after this period ends and runs the days in a full period. Its starting pipeline is the loaded deals that cannot close in this period and have a close date inside it. Coverage at the start = starting pipeline / the next period's target. Weighted = the sum of each deal x its stage's win rate.</li>
           <li><strong>Deals to check</strong>: a close date before the as of date, no close date, or no amount. These stay in usable pipeline. A deal with no amount counts as zero.</li>
-          <li><strong>By owner</strong>: coverage = the owner's usable pipeline / what the owner still has to close. Expected gap = what the owner still has to close - the owner's weighted pipeline.</li>
+          <li><strong>By owner</strong>: coverage = the owner's usable pipeline / what the owner still has to close. Expected gap = what the owner still has to close - the owner's weighted pipeline. A figure you type for an owner comes off the gap first, and what is left is split evenly between the other owners. If the typed figures add up to more than the gap, the page says so.</li>
         </ul>
       </section>
 

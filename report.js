@@ -231,6 +231,35 @@
     return "Left out of usable pipeline: " + parts.join(", and ") + ".";
   }
 
+  // How what is still to close was shared between the owners, in words.
+  function ownerNote(result, currency, F) {
+    var split = result.ownerSplit;
+    if (!result.hasOwners) return "";
+    if (!split) return "Type a target to see what each owner still has to close.";
+    var money = function (value) {
+      return F.money(value, currency);
+    };
+    var gap = money(result.remaining) + " still to close";
+    var others = F.plural(split.restCount, "owner", "owners");
+    if (split.typedCount === 0)
+      return "The " + gap + " is split evenly between the " + others + " in the file. Type an owner's own figure to replace their share.";
+    var typed = "You typed " + money(split.typedTotal) + " for " + F.plural(split.typedCount, "owner", "owners") + ".";
+    if (split.over > 0)
+      return (
+        typed + " That is " + money(split.over) + " more than the " + gap + "." +
+        (split.restCount > 0 ? " Nothing is left to split, so the other " + others + " " + (split.restCount === 1 ? "has" : "have") + " " + money(0) + " to close." : "") +
+        " Check the figures."
+      );
+    if (split.restCount === 0)
+      return split.under > 0
+        ? typed + " That is " + money(split.under) + " less than the " + gap + ", and no owner is left to carry the difference."
+        : typed + " That adds up to the " + gap + ".";
+    return (
+      typed + " The " + money(split.rest) + " that is left of the " + gap + " is split evenly between the other " + others + ": " +
+      money(split.share) + (split.restCount === 1 ? "." : " each.")
+    );
+  }
+
   // A copy of the result with the slippage what-if's figures in place of
   // the ones as they stand, so the same words can describe both.
   function withSlip(result) {
@@ -461,11 +490,11 @@
       }
 
       if (result.hasOwners) {
-        lines.push("", "### By owner", "", "| Owner | Deals | Usable pipeline | Weighted | Still to close | Coverage | Expected gap |", "| --- | --- | --- | --- | --- | --- | --- |");
+        lines.push("", "### By owner", "", ownerNote(result, currency, F), "", "| Owner | Deals | Usable pipeline | Weighted | Still to close | Coverage | Expected gap |", "| --- | --- | --- | --- | --- | --- | --- |");
         result.owners.forEach(function (owner) {
           lines.push(
             "| " + esc(owner.name) + " | " + F.count(owner.count) + " | " + money(owner.usableAmount) + " | " + money(owner.weighted) + " | " +
-              money(owner.target) + (owner.target !== null && !owner.targetIsOwn ? " (even share)" : "") + " | " +
+              money(owner.target) + (owner.target === null || owner.targetIsOwn ? "" : result.ownerSplit && result.ownerSplit.typedCount > 0 ? " (even share of the rest)" : " (even share)") + " | " +
               (owner.coverage === null ? "" : F.ratio(owner.coverage)) + " | " + money(owner.gap) + " |"
           );
         });
@@ -528,6 +557,11 @@
       result.stages.forEach(function (stage) {
         pad(["Stage", stage.name, "", stage.count, num(stage.amount), num(stage.usableAmount), num(stage.rate), num(stage.weighted)]);
       });
+      if (result.ownerSplit && result.ownerSplit.typedCount > 0) {
+        pad(["Owner split", "Typed owner figures, total", num(result.ownerSplit.typedTotal), result.ownerSplit.typedCount]);
+        pad(["Owner split", "Left of the gap, split evenly between the other owners", num(result.ownerSplit.rest), result.ownerSplit.restCount]);
+        pad(["Owner split", "Typed owner figures over the gap", num(result.ownerSplit.over)]);
+      }
       result.owners.forEach(function (owner) {
         pad(["Owner", owner.name, "", owner.count, num(owner.amount), num(owner.usableAmount), "", num(owner.weighted), num(owner.target), num(owner.coverage), num(owner.gap)]);
       });
@@ -549,6 +583,7 @@
     chartRows: chartRows,
     reasonText: reasonText,
     lateNote: lateNote,
+    ownerNote: ownerNote,
     slipNote: slipNote,
     slipRows: slipRows,
     slipHeading: slipHeading,

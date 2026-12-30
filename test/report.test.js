@@ -226,6 +226,8 @@ Left out of usable pipeline: 6 deals worth $225,000 with a close date after Mar 
 
 ### By owner
 
+The $620,000 still to close is split evenly between the 4 owners in the file. Type an owner's own figure to replace their share.
+
 | Owner | Deals | Usable pipeline | Weighted | Still to close | Coverage | Expected gap |
 | --- | --- | --- | --- | --- | --- | --- |
 | Priya | 10 | $321,000 | $105,400 | $155,000 (even share) | 2.1x | $49,600 |
@@ -531,4 +533,58 @@ test("the next period rows ask for a target, and say when the weighted amount is
   const zero = R.nextRows(withDeals([dealAt({ closeDay: END + 1 })], {}, { periodDays: 90, nextTarget: 0 }), "USD", F);
   assert.equal(zero[3].text, "$0");
   assert.equal(zero[4].text, "Needs more inputs");
+});
+
+// How the gap is shared between owners.
+const ownerResult = (targets) =>
+  C.calculate(
+    { target: e.target, closed: e.closed, winRate: e.winRate, cycleDays: e.cycleDays, daysLeft: e.daysLeft, avgDeal: e.avgDeal, asOfDay: D.parseDate(e.asOf, false) },
+    { deals: read.deals, stageRates: new Map(e.stageRates), ownerTargets: new Map(targets), hasOwner: true, hasClose: true }
+  );
+
+test("one owner's typed figure re-splits the rest in the summary, and the owners add up to the gap", () => {
+  const result = ownerResult([["Priya", 400000]]);
+  assert.equal(
+    R.ownerNote(result, "USD", F),
+    "You typed $400,000 for 1 owner. The $220,000 that is left of the $620,000 still to close is split evenly between the other 3 owners: $73,333 each."
+  );
+  const text = R.buildSummary(result, "USD", F);
+  assert.match(text, /\| Priya \| 10 \| \$321,000 \| \$105,400 \| \$400,000 \| 0\.8x \| \$294,600 \|/);
+  assert.match(text, /\| Avery \| 10 \| \$330,000 \| \$111,500 \| \$73,333 \(even share of the rest\) \| 4\.5x \| \$0 \|/);
+  assert.doesNotMatch(text, /155,000/);
+  const rows = R.buildCsvRows(result, "USD", F);
+  const owners = rows.filter((row) => row[0] === "Owner");
+  assert.equal(Math.round(owners.reduce((sum, row) => sum + row[8], 0)), 620000);
+  assert.deepEqual(rows.filter((row) => row[0] === "Owner split").map((row) => row.slice(1, 4)), [
+    ["Typed owner figures, total", 400000, 1],
+    ["Left of the gap, split evenly between the other owners", 220000, 3],
+    ["Typed owner figures over the gap", 0, ""],
+  ]);
+});
+
+test("typed owner figures that add up to more than the gap are called out in plain words", () => {
+  const result = ownerResult([["Priya", 400000], ["Avery", 300000]]);
+  assert.equal(
+    R.ownerNote(result, "USD", F),
+    "You typed $700,000 for 2 owners. That is $80,000 more than the $620,000 still to close. Nothing is left to split, so the other 2 owners have $0 to close. Check the figures."
+  );
+  assert.equal(R.buildCsvRows(result, "USD", F).find((row) => row[1] === "Typed owner figures over the gap")[2], 80000);
+  const one = ownerResult([["Priya", 400000], ["Avery", 300000], ["Mateo", 1]]);
+  assert.match(R.ownerNote(one, "USD", F), /so the other 1 owner has \$0 to close\. Check the figures\.$/);
+});
+
+test("when every owner has a typed figure, the note says how the total compares with the gap", () => {
+  const all = (jordan) => ownerResult([["Priya", 200000], ["Avery", 200000], ["Mateo", 100000], ["Jordan", jordan]]);
+  assert.equal(R.ownerNote(all(120000), "USD", F), "You typed $620,000 for 4 owners. That adds up to the $620,000 still to close.");
+  assert.equal(
+    R.ownerNote(all(20000), "USD", F),
+    "You typed $520,000 for 4 owners. That is $100,000 less than the $620,000 still to close, and no owner is left to carry the difference."
+  );
+  assert.equal(R.ownerNote(all(220000), "USD", F), "You typed $720,000 for 4 owners. That is $100,000 more than the $620,000 still to close. Check the figures.");
+});
+
+test("the owner note is empty without an owner column, and has no split rows in the CSV until a figure is typed", () => {
+  assert.equal(R.ownerNote(quick(), "USD", F), "");
+  assert.equal(R.buildCsvRows(exampleResult(), "USD", F).filter((row) => row[0] === "Owner split").length, 0);
+  assert.doesNotMatch(R.buildSummary(exampleResult(), "USD", F), /even share of the rest/);
 });

@@ -385,7 +385,7 @@ test("owners are listed by open pipeline, largest first, with an even share of t
   assert.equal(r.owners[1].usableAmount, 150000);
 });
 
-test("a typed owner target replaces that owner's share and leaves the others alone", () => {
+test("a typed owner target replaces that owner's share, and the rest of the gap is split between the others", () => {
   const r = withDeals([deal({ owner: "Avery" }), deal({ owner: "Jordan" })], { ownerTargets: new Map([["Avery", 50000]]) });
   const avery = r.owners.find((owner) => owner.name === "Avery");
   const jordan = r.owners.find((owner) => owner.name === "Jordan");
@@ -393,7 +393,53 @@ test("a typed owner target replaces that owner's share and leaves the others alo
   assert.equal(avery.targetIsOwn, true);
   assert.equal(avery.coverage, 2);
   assert.equal(avery.gap, 25000);
-  assert.equal(jordan.target, 310000);
+  assert.equal(jordan.target, 570000);
+  assert.equal(jordan.targetIsOwn, false);
+  assert.deepEqual(r.ownerSplit, { typedCount: 1, typedTotal: 50000, restCount: 1, rest: 570000, share: 570000, over: 0, under: 0 });
+});
+
+test("with no owner figure typed, the whole gap is split evenly", () => {
+  const r = withDeals([deal({ owner: "Avery" }), deal({ owner: "Jordan" })]);
+  assert.deepEqual(r.ownerSplit, { typedCount: 0, typedTotal: 0, restCount: 2, rest: 620000, share: 310000, over: 0, under: 0 });
+  assert.equal(r.owners[0].target + r.owners[1].target, r.remaining);
+});
+
+test("one owner's typed figure re-splits the rest, so the owners always add up to the gap", () => {
+  const deals = ["Priya", "Avery", "Mateo", "Jordan"].map((owner) => deal({ owner }));
+  const r = withDeals(deals, { ownerTargets: new Map([["Priya", 400000]]) });
+  assert.deepEqual(r.owners.map((owner) => owner.name), ["Avery", "Jordan", "Mateo", "Priya"]);
+  assert.deepEqual(r.owners.map((owner) => owner.target), [220000 / 3, 220000 / 3, 220000 / 3, 400000]);
+  near(r.owners.reduce((sum, owner) => sum + owner.target, 0), 620000);
+  near(r.ownerSplit.share, 220000 / 3);
+  assert.equal(r.ownerSplit.over, 0);
+});
+
+test("typed owner figures that add up to more than the gap leave nothing for the others, and say by how much", () => {
+  const deals = ["Priya", "Avery", "Mateo"].map((owner) => deal({ owner }));
+  const r = withDeals(deals, { ownerTargets: new Map([["Priya", 400000], ["Avery", 300000]]) });
+  const mateo = r.owners.find((owner) => owner.name === "Mateo");
+  assert.equal(mateo.target, 0);
+  assert.equal(mateo.coverage, null);
+  assert.equal(mateo.gap, 0);
+  assert.deepEqual(r.ownerSplit, { typedCount: 2, typedTotal: 700000, restCount: 1, rest: 0, share: 0, over: 80000, under: 0 });
+});
+
+test("when every owner has a typed figure, the split says how far the total is from the gap", () => {
+  const deals = ["Priya", "Avery"].map((owner) => deal({ owner }));
+  const less = withDeals(deals, { ownerTargets: new Map([["Priya", 400000], ["Avery", 100000]]) });
+  assert.deepEqual(less.ownerSplit, { typedCount: 2, typedTotal: 500000, restCount: 0, rest: 120000, share: null, over: 0, under: 120000 });
+  const exact = withDeals(deals, { ownerTargets: new Map([["Priya", 400000], ["Avery", 220000]]) });
+  assert.equal(exact.ownerSplit.over, 0);
+  assert.equal(exact.ownerSplit.under, 0);
+  const more = withDeals(deals, { ownerTargets: new Map([["Priya", 400000], ["Avery", 300000]]) });
+  assert.equal(more.ownerSplit.over, 80000);
+});
+
+test("with no target there is no owner split to describe", () => {
+  const r = withDeals([deal()], {}, { target: null });
+  assert.equal(r.owners[0].target, null);
+  assert.equal(r.ownerSplit, null);
+  assert.equal(withDeals([deal()], { hasOwner: false }).ownerSplit, null);
 });
 
 test("an owner target of zero gives no coverage figure and no gap", () => {
