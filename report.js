@@ -38,11 +38,16 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/[|`*_\[\]~#@]/g, "\\$&")
+      .replace(/[|`*_\[\]~#]/g, "\\$&")
       .replace(/\b(https?|ftp|mailto):/gi, "$1\\:")
       .replace(/\bwww\./gi, function (match) {
         return match.slice(0, 3) + "\\.";
-      });
+      })
+      // A bare email address, or an at sign before a name, would become a
+      // link or a mention. Renderers join the text around a backslash or an
+      // entity again before they look for one, so neither stops it. An empty
+      // HTML comment does: it shows nothing and splits the text in two.
+      .replace(/@(?=[A-Za-z0-9])/g, "@<!-- -->");
   }
 
   var esc = escapeMarkdown;

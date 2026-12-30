@@ -300,7 +300,7 @@ for (const [name, value, expected] of [
   ["a heading", "# Big", "\\# Big"],
   ["a line break", "one\ntwo\r\nthree", "one two three"],
   ["emphasis", "*a* _b_ ~c~ `d`", "\\*a\\* \\_b\\_ \\~c\\~ \\`d\\`"],
-  ["a mail address", "mailto:a@b.example", "mailto\\:a\\@b.example"],
+  ["a mail address", "mailto:a@b.example", "mailto\\:a@<!-- -->b.example"],
 ]) {
   test(`escapeMarkdown makes ${name} plain`, () => {
     assert.equal(R.escapeMarkdown(value), expected);
@@ -635,13 +635,23 @@ test("a win rate so small that it rounds to nothing is still not written as zero
 });
 
 // An owner column often holds email addresses. A bare address in pasted
-// Markdown is turned into a mailto link unless the "@" is escaped.
-test("an email address is escaped so that pasted Markdown does not turn it into a mailto link", () => {
-  assert.equal(R.escapeMarkdown("priya@corp.example"), "priya\\@corp.example");
-  assert.equal(R.escapeMarkdown("@team"), "\\@team");
-  assert.equal(R.escapeMarkdown("a@b@c.example"), "a\\@b\\@c.example");
-  assert.equal(R.escapeMarkdown("<priya@corp.example>"), "&lt;priya\\@corp.example&gt;");
-  assert.equal(R.escapeMarkdown("mailto:priya@corp.example"), "mailto\\:priya\\@corp.example");
+// Markdown is turned into a mailto link. A backslash or an entity is not
+// enough: a renderer joins the text again before it looks for an address.
+// An empty HTML comment after the "@" splits the text, and shows nothing.
+test("an email address or an at sign before a name does not become a link or a mention in pasted Markdown", () => {
+  assert.equal(R.escapeMarkdown("priya@corp.example"), "priya@<!-- -->corp.example");
+  assert.equal(R.escapeMarkdown("@team"), "@<!-- -->team");
+  assert.equal(R.escapeMarkdown("a@b@c.example"), "a@<!-- -->b@<!-- -->c.example");
+  assert.equal(R.escapeMarkdown("<priya@corp.example>"), "&lt;priya@<!-- -->corp.example&gt;");
+  assert.equal(R.escapeMarkdown("mailto:priya@corp.example"), "mailto\\:priya@<!-- -->corp.example");
+  // An at sign with nothing after it that could be an address is left alone.
+  assert.equal(R.escapeMarkdown("5 @ $2"), "5 @ $2");
+  assert.equal(R.escapeMarkdown("ends with @"), "ends with @");
+  // A comment typed in a name is still made plain, so only our own comment is one.
+  assert.equal(R.escapeMarkdown("a<!-- -->@b"), "a&lt;!-- --&gt;@<!-- -->b");
+  for (const name of ["priya@corp.example", "mailto:priya@corp.example", "<priya@corp.example>", "x\\@corp.example", "@team"]) {
+    assert.doesNotMatch(R.escapeMarkdown(name), /@[A-Za-z0-9]/, name);
+  }
   const result = C.calculate(base, {
     deals: [
       { row: 2, amount: 100000, stage: "sales@corp.example", owner: "priya@corp.example", closeDay: AS_OF + 5, createdDay: null },
@@ -653,11 +663,11 @@ test("an email address is escaped so that pasted Markdown does not turn it into 
     hasClose: true,
   });
   const text = R.buildSummary(result, "USD", F);
-  assert.match(text, /\| priya\\@corp\.example \| 1 \| \$100,000 \|/);
-  assert.match(text, /\| avery\.lee\+west\\@corp\.example \| 1 \| \$50,000 \|/);
-  assert.match(text, /\| sales\\@corp\.example \| 1 \| \$100,000 \|/);
-  // No "@" is left without a backslash in front of it.
-  assert.doesNotMatch(text, /(^|[^\\])@/);
+  assert.match(text, /\| priya@<!-- -->corp\.example \| 1 \| \$100,000 \|/);
+  assert.match(text, /\| avery\.lee\+west@<!-- -->corp\.example \| 1 \| \$50,000 \|/);
+  assert.match(text, /\| sales@<!-- -->corp\.example \| 1 \| \$100,000 \|/);
+  // No "@" in the summary is followed by a letter or a digit.
+  assert.doesNotMatch(text, /@[A-Za-z0-9]/);
   // The CSV keeps the address as it is: it is data there, not Markdown.
   const rows = R.buildCsvRows(result, "USD", F);
   assert.ok(rows.some((row) => row[0] === "Owner" && row[1] === "priya@corp.example"));
@@ -756,9 +766,9 @@ test("a hostile column name and hostile group names are escaped in Markdown and 
   });
   const text = R.buildSummary(result, "USD", F);
   const section = text.slice(text.indexOf("### By "));
-  assert.doesNotMatch(section, /<img|<svg|(^|[^\\])\]\(y\)|(^|[^\\])@|http:\/\//);
+  assert.doesNotMatch(section, /<img|<svg|(^|[^\\])\]\(y\)|@[A-Za-z0-9]|http:\/\//);
   assert.match(section, /^### By =HYPERLINK\("http\\:\/\/bad\.example"\)&lt;img src=x onerror=alert\(1\)&gt;\\\[x\\\]\(y\)\\\|\\`\\\*\\_\\#\n/);
-  assert.match(section, /\| west\\@corp\.example \| 1 \| \$50,000 \| \$12,500 \| Not typed \|  \|  \|/);
+  assert.match(section, /\| west@<!-- -->corp\.example \| 1 \| \$50,000 \| \$12,500 \| Not typed \|  \|  \|/);
   // Every table row in the section still has exactly seven cells.
   section.split("\n").filter((line) => line.startsWith("| ")).forEach((line) => assert.equal(line.replace(/\\\|/g, "").split("|").length, 9, line));
   const csv = Csv.serialize(R.buildCsvRows(result, "USD", F));
