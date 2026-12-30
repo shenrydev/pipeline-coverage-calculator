@@ -207,22 +207,35 @@
     });
   }
 
-  function renderDeals(result) {
-    var on = result.mode === "deals";
-    byId("deal-results").hidden = !on;
-    if (!on) return;
+  // The table of stage inputs sits with the deals, above the results. It is
+  // filled as soon as deals are read, whether or not a target is typed yet.
+  function renderStageInputs(result) {
+    if (result.mode !== "deals") return;
     if (state.stageCells.length !== result.stages.length) buildStageInputs(result);
-    if (state.ownerCells.length !== result.owners.length) buildOwnerInputs(result);
-
     var overall = result.inputs.winRate;
-    var stageBody = byId("stage-rows");
-    empty(stageBody);
     result.stages.forEach(function (stage, index) {
       var cells = state.stageCells[index];
       cells.count.textContent = F.count(stage.count);
       cells.amount.textContent = money(stage.amount);
       cells.input.placeholder = overall === null ? "" : String(overall);
       cells.slipInput.placeholder = result.inputs.slip === null ? "0" : String(result.inputs.slip);
+    });
+    byId("stage-rates-note").textContent =
+      (state.isExample
+        ? "These win rates are made-up examples. Replace them with your own. A stage left blank uses your overall win rate."
+        : "A stage left blank uses your overall win rate. Type your own rate for each stage, from 0 to 100.") +
+      " The push out column is your own what-if. A stage left blank there uses the overall percent.";
+  }
+
+  function renderDeals(result) {
+    var on = result.mode === "deals";
+    byId("deal-results").hidden = !on;
+    if (!on) return;
+    if (state.ownerCells.length !== result.owners.length) buildOwnerInputs(result);
+
+    var stageBody = byId("stage-rows");
+    empty(stageBody);
+    result.stages.forEach(function (stage) {
       var row = make("tr");
       cell(row, stage.name, true);
       cell(row, F.count(stage.count));
@@ -232,11 +245,6 @@
       cell(row, money(stage.weighted));
       stageBody.appendChild(row);
     });
-    byId("stage-rates-note").textContent = state.isExample
-      ? "These win rates are made-up examples. Replace them with your own. A stage left blank uses your overall win rate."
-      : "A stage left blank uses your overall win rate. Type your own rate for each stage, from 0 to 100.";
-    byId("stage-rates-note").textContent += " The push out column is your own what-if. A stage left blank there uses the overall percent.";
-
     byId("late-note").textContent = Report.lateNote(result, currency(), F);
 
     byId("next-note").textContent = Report.nextNote(result, currency(), F);
@@ -346,6 +354,7 @@
     byId("verdict").textContent = Report.verdict(result, code, F);
     byId("results-body").hidden = !result.hasTarget;
     byId("copy-box").hidden = true;
+    renderStageInputs(result);
     if (!result.hasTarget) return;
 
     byId("card-gap").textContent = result.met ? F.money(0, code) : money(result.remaining);

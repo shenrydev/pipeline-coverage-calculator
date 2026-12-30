@@ -750,6 +750,27 @@ test("a stage win rate typed in the table changes the weighted pipeline, and a b
   assert.equal(page.get("stage-rate-0").placeholder, "25");
 });
 
+test("the stage table is there as soon as deals are loaded, before any target is typed", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("target", "");
+  page.pick("col-stage", page.get("col-stage").value);
+  assert.equal(page.get("results-body").hidden, true);
+  assert.equal(page.get("stage-rate-rows").children.length, 5);
+  assert.equal(page.get("stage-rate-rows").children[0].textContent, "Discovery9$251,000Win rate for the stage Discovery, in percentPercent expected to push out for the stage Discovery");
+  // A rate typed before the target is kept and used once the target is there.
+  page.typeIn("stage-rate-0", "20");
+  page.type("target", "1000000");
+  assert.equal(page.get("stage-rate-0").value, "20");
+  assert.equal(page.get("stage-rows").children[0].textContent, "Discovery9$251,000$134,00020%$26,800");
+
+  const fresh = openPage();
+  fresh.choose("Amount,Stage\n100,Open\n250,Later\n");
+  assert.equal(fresh.text("verdict"), "Type a target to see where you stand.");
+  assert.equal(fresh.get("stage-rate-rows").children.length, 2);
+  assert.match(fresh.text("stage-rates-note"), /^A stage left blank uses your overall win rate\./);
+});
+
 test("an owner's own figure replaces their even share", () => {
   const page = openPage();
   page.click("load-example");
