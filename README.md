@@ -276,7 +276,7 @@ There are 635 tests. They run on Linux and Windows on every push.
 
 ## More free GTM tools
 
-This is one tool in a series of open source GTM tools. Each one is free, has no signup, and keeps your data on your machine.
+This is one tool in a series of open source GTM tools. Each one is free, has no signup, and keeps your data on your machine. Three of them can optionally send text you pick to a model provider, with your own key, and only when you turn that on.
 
 | Tool | What it does | Code |
 |---|---|---|
