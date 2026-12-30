@@ -1535,3 +1535,114 @@ test("the page says that the gap is not split between groups, in the open and in
   }
   assert.match(html.replace(/\s+/g, " "), /Group names and group figures stay out of it too\./);
 });
+
+// Coverage needed, worked backwards from the person's own win rate.
+const headTexts = (page) => page.get("needed-head").children.map((cell) => cell.textContent);
+
+test("the worked backwards table is hidden until there is a target and a win rate, and then shows the arithmetic", () => {
+  const page = openPage();
+  assert.equal(page.get("needed-wrap").hidden, true);
+  assert.equal(page.text("needed-note"), "");
+  page.type("target", "1000000");
+  page.type("closed", "380000");
+  assert.equal(page.get("needed-wrap").hidden, true);
+  assert.equal(page.text("needed-note"), "Type a win rate to see how much open pipeline the gap takes.");
+  typeQuick(page);
+  assert.equal(page.get("needed-wrap").hidden, false);
+  assert.deepEqual(headTexts(page), ["Measure", "From your overall win rate"]);
+  page.get("needed-head").children.forEach((cell) => assert.equal(cell.attributes.scope, "col"));
+  assert.deepEqual(rowTexts(page, "needed-rows"), [
+    ["Gap to target (target - closed won)", "$1,000,000 - $380,000 = $620,000"],
+    ["Win rate used", "25%, your overall win rate"],
+    ["Open pipeline needed (gap / win rate)", "$620,000 / 0.25 = $2,480,000"],
+    ["Coverage needed (pipeline needed / gap)", "$2,480,000 / $620,000 = 4.0x"],
+    ["Pipeline you have (open)", "$1,200,000, which is 1.9x the gap"],
+    ["Pipeline short of what is needed (needed - have)", "$2,480,000 - $1,200,000 = $1,280,000 short"],
+  ]);
+  assert.equal(page.text("card-need"), "4.0x");
+  page.type("closed", "1200000");
+  assert.equal(page.get("needed-wrap").hidden, true);
+  assert.equal(page.text("needed-note"), "The target is met, so no more open pipeline is needed.");
+});
+
+test("the example works the pipeline needed from the overall rate and from the stage rates, side by side", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.deepEqual(headTexts(page), ["Measure", "From your overall win rate", "From your stage win rates"]);
+  const rows = rowTexts(page, "needed-rows");
+  assert.equal(rows.length, 6);
+  assert.deepEqual(rows[2], ["Open pipeline needed (gap / win rate)", "$620,000 / 0.25 = $2,480,000", "$620,000 x $1,244,000 / $398,050 = $1,937,646"]);
+  assert.deepEqual(rows[3], ["Coverage needed (pipeline needed / gap)", "$2,480,000 / $620,000 = 4.0x", "$1,937,646 / $620,000 = 3.1x"]);
+  assert.match(page.text("needed-note"), /It assumes more pipeline would sit in the same mix of stages\./);
+  // The short answer and the four figures are the ones from before.
+  assert.equal(page.text("verdict"), EXAMPLE_VERDICT);
+  assert.equal(page.text("card-need"), "4.0x");
+  // With every stage rate cleared, only the overall column is left.
+  [0, 1, 2, 3, 4].forEach((i) => page.typeIn("stage-rate-" + i, ""));
+  assert.deepEqual(headTexts(page), ["Measure", "From your overall win rate"]);
+  assert.match(page.text("needed-note"), /Type a win rate for a stage to see the same figures worked from your stage rates\.$/);
+  page.typeIn("stage-rate-4", "70");
+  assert.equal(headTexts(page).length, 3);
+});
+
+test("a link made before this table existed opens to the same answer, with the table worked from its numbers", () => {
+  const page = openPage(EXAMPLE_LINK);
+  assert.equal(page.text("verdict"), "Short by $252,750. You need 29 more deals created by Feb 19, 2027.");
+  assert.equal(page.text("card-gap"), "$620,000");
+  assert.equal(page.text("card-have"), "2.4x");
+  assert.equal(page.text("card-need"), "4.0x");
+  assert.equal(page.text("card-landing"), "$747,250");
+  assert.equal(page.get("measure-rows").children.length, 13);
+  assert.deepEqual(headTexts(page), ["Measure", "From your overall win rate"]);
+  assert.deepEqual(rowTexts(page, "needed-rows")[5], ["Pipeline short of what is needed (needed - have)", "$2,480,000 - $1,469,000 = $1,011,000 short"]);
+  const newer = openPage(EXAMPLE_LINK + EXAMPLE_NEWER);
+  assert.equal(newer.text("verdict"), "Short by $252,750. You need 29 more deals created by Feb 19, 2027.");
+  assert.equal(newer.text("slip-after"), "Short by $326,200. You need 38 more deals created by Feb 19, 2027.");
+});
+
+test("a win rate far below one percent is written out on the page, never as zero", () => {
+  const page = openPage();
+  typeQuick(page);
+  page.type("winRate", "0.04");
+  assert.match(page.text("coverage-note"), /^The coverage you need is 1 divided by your win rate: 1 \/ 0\.0004 = 2500\.0x\./);
+  assert.equal(rowTexts(page, "needed-rows")[1][1], "0.04%, your overall win rate");
+  assert.equal(page.text("card-need"), "2500.0x");
+});
+
+test("the worked backwards table is in the Markdown summary and the CSV download", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.click("copy-summary");
+  assert.match(page.copied[0], /### Coverage needed, worked backwards\n\nWorked backwards from your own numbers/);
+  assert.match(page.copied[0], /\| Open pipeline needed \(gap \/ win rate\) \| \$620,000 \/ 0\.25 = \$2,480,000 \| \$620,000 x \$1,244,000 \/ \$398,050 = \$1,937,646 \|/);
+  page.click("save-csv");
+  const lines = page.downloads[0].text.split("\r\n");
+  assert.ok(lines.includes("\"Coverage needed, from your overall win rate\",Open pipeline needed (gap / win rate),2480000,,,,,,,,"));
+  assert.ok(lines.includes("\"Coverage needed, from your stage win rates\",Open pipeline needed (gap / win rate),1937646.02,,,,,,,,"));
+});
+
+test("the pipeline needed is worked out in the open, with no rule of thumb offered as an answer", () => {
+  for (const text of [html.replace(/\s+/g, " "), readme.replace(/\s+/g, " ")]) {
+    assert.match(text, /gap to target \/ win rate/);
+    assert.match(text, /weighted pipeline \/ usable pipeline/);
+    assert.match(text, /same mix of stages/);
+  }
+  // The one multiple named anywhere is "3x", and only to say when it is wrong.
+  for (const name of ["index.html", "README.md", "report.js", "app.js", "coverage.js"]) {
+    const multiples = read(name).match(/(^|[^.\d\w])\d+x\b/g) || [];
+    multiples.forEach((found) => assert.match(found, /3x$/, name + ": " + found));
+  }
+});
+
+test("the README's worked backwards and group figures match a real run of the page", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.ok(readme.includes("| " + headTexts(page).join(" | ") + " |"));
+  rowTexts(page, "needed-rows").forEach((cells) => assert.ok(readme.includes("| " + cells.join(" | ") + " |"), cells.join(" | ")));
+  page.click("copy-summary");
+  const summary = page.copied[0];
+  const groups = summary.slice(summary.indexOf("### By Segment")).trim().split("\n").filter((line) => line.startsWith("| ") && !line.startsWith("| ---"));
+  assert.equal(groups.length, 5);
+  groups.forEach((line) => assert.ok(readme.includes(line), line));
+  assert.ok(readme.includes("> " + page.text("groups-note")));
+});

@@ -286,6 +286,15 @@
 
           <h3 id="coverage-title">The coverage this team needs</h3>
           <p class="body" id="coverage-note"></p>
+          <p class="help" id="needed-note"></p>
+          <div class="table-wrap" id="needed-wrap" tabindex="0" role="region" aria-labelledby="coverage-title" hidden>
+            <table id="needed-table" class="figures" aria-labelledby="coverage-title">
+              <thead>
+                <tr id="needed-head"></tr>
+              </thead>
+              <tbody id="needed-rows"></tbody>
+            </table>
+          </div>
 
           <div id="slip-results" hidden>
             <h3 id="slip-title">What if some pipeline pushes out</h3>
@@ -453,6 +462,7 @@
           <li><strong>Gap to target</strong> = target - closed won so far. It is never below zero.</li>
           <li><strong>Coverage you have</strong> = usable pipeline / gap to target. With no deals loaded, usable pipeline is the open pipeline you typed.</li>
           <li><strong>Coverage you need</strong> = 1 / win rate. At a 25% win rate that is 4.0x. At 50% it is 2.0x. The popular "3x" rule is only right at a 33.3% win rate.</li>
+          <li><strong>Open pipeline needed</strong> = gap to target / win rate, and coverage needed = that amount / the gap. It is the same answer as 1 / win rate, shown as an amount beside the pipeline you have. With a stage win rate typed, it is worked a second time from the blended rate of your usable pipeline: weighted pipeline / usable pipeline. That version assumes more pipeline would sit in the same mix of stages.</li>
           <li><strong>Weighted pipeline</strong> = open pipeline x win rate. With deals loaded, it is the sum over the stages of usable pipeline x that stage's win rate.</li>
           <li><strong>Expected landing</strong> = closed won + weighted pipeline.</li>
           <li><strong>Short of target</strong> = target - expected landing, when that is above zero.</li>

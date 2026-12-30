@@ -126,6 +126,101 @@
       : text + " Your win rate is higher than that, so you need less than 3x.";
   }
 
+  // The headings of the worked backwards table: one for each win rate it
+  // can be worked from. Empty when there is nothing to show.
+  function neededColumns(result) {
+    var needed = result.needed;
+    if (!needed || !result.hasTarget || result.met) return [];
+    var columns = [];
+    if (needed.overall) columns.push({ key: "overall", heading: "From your overall win rate" });
+    if (needed.byStage) columns.push({ key: "byStage", heading: "From your stage win rates" });
+    return columns;
+  }
+
+  // Coverage needed, worked backwards, with the arithmetic written out:
+  // { label, texts, values }. `texts` and `values` have one entry for each
+  // column of neededColumns(). The values are plain numbers for the CSV.
+  function neededRows(result, currency, F) {
+    var columns = neededColumns(result);
+    if (columns.length === 0) return [];
+    var money = function (value) {
+      return F.money(value, currency);
+    };
+    var num = function (value) {
+      return value === null || value === undefined ? "" : Math.round(value * 100) / 100;
+    };
+    var inputs = result.inputs;
+    var gap = result.remaining;
+    var deals = result.mode === "deals";
+    var rows = [];
+    function row(label, text, value) {
+      rows.push({
+        label: label,
+        texts: columns.map(function (column) {
+          return text(result.needed[column.key], column.key === "byStage");
+        }),
+        values: columns.map(function (column) {
+          return value(result.needed[column.key]);
+        }),
+      });
+    }
+    var none = "No amount is enough at a 0% win rate";
+    row("Gap to target (target - closed won)", function () {
+      return money(inputs.target) + " - " + money(inputs.closed === null ? 0 : inputs.closed) + " = " + money(gap);
+    }, function () {
+      return num(gap);
+    });
+    row("Win rate used", function (part, stage) {
+      return stage
+        ? percentText(part.rate, F) + ", weighted pipeline / usable pipeline: " + money(part.weighted) + " / " + money(part.have)
+        : percentText(part.rate, F) + ", your overall win rate";
+    }, function (part) {
+      return num(part.rate);
+    });
+    row("Open pipeline needed (gap / win rate)", function (part, stage) {
+      if (part.pipeline === null) return none;
+      return stage
+        ? money(gap) + " x " + money(part.have) + " / " + money(part.weighted) + " = " + money(part.pipeline)
+        : money(gap) + " / " + rateText(part.rate) + " = " + money(part.pipeline);
+    }, function (part) {
+      return num(part.pipeline);
+    });
+    row("Coverage needed (pipeline needed / gap)", function (part) {
+      return part.pipeline === null ? none : money(part.pipeline) + " / " + money(gap) + " = " + F.ratio(part.coverage);
+    }, function (part) {
+      return num(part.coverage);
+    });
+    row(deals ? "Pipeline you have (usable)" : "Pipeline you have (open)", function (part) {
+      return part.have === null ? NEEDS_MORE : money(part.have) + ", which is " + F.ratio(part.haveCoverage) + " the gap";
+    }, function (part) {
+      return num(part.have);
+    });
+    row("Pipeline short of what is needed (needed - have)", function (part) {
+      if (part.pipeline === null) return none;
+      if (part.have === null) return NEEDS_MORE;
+      var whole = Math.round(part.difference);
+      if (whole > 0) return "None. You have " + money(whole) + " more than the " + money(part.pipeline) + " needed";
+      return money(part.pipeline) + " - " + money(part.have) + " = " + money(-whole) + (whole === 0 ? ", exactly what is needed" : " short");
+    }, function (part) {
+      return part.difference === null ? "" : num(Math.max(0, -part.difference));
+    });
+    return rows;
+  }
+
+  // What the worked backwards table is, and what its stage column assumes.
+  function neededNote(result, F) {
+    if (!result.hasTarget) return "";
+    if (result.met) return "The target is met, so no more open pipeline is needed.";
+    var columns = neededColumns(result);
+    if (columns.length === 0) return "Type a win rate to see how much open pipeline the gap takes.";
+    var text = "Worked backwards from your own numbers: the gap to target divided by your win rate is the open pipeline it takes to close the gap, and that amount divided by the gap is the coverage you need. No rule of thumb is used.";
+    if (result.needed.byStage)
+      text +=
+        " The stage column uses the win rates you typed for the stages, blended over the usable pipeline you have now. It assumes more pipeline would sit in the same mix of stages. A deal that does not exist yet has no stage, so the new pipeline needed in the table above still uses your overall win rate.";
+    else if (result.mode === "deals") text += " Type a win rate for a stage to see the same figures worked from your stage rates.";
+    return text;
+  }
+
   // The rows of the results table: { label, text, value }. `value` is the
   // plain number for the CSV download, or "" when there is none.
   function measures(result, currency, F) {
@@ -487,6 +582,16 @@
     });
     lines.push("", coverageNote(result, F));
 
+    var columns = neededColumns(result);
+    if (columns.length > 0) {
+      lines.push("", "### Coverage needed, worked backwards", "", neededNote(result, F), "");
+      lines.push("| Measure | " + columns.map(function (column) { return column.heading; }).join(" | ") + " |");
+      lines.push("| --- |" + columns.map(function () { return " --- |"; }).join(""));
+      neededRows(result, currency, F).forEach(function (row) {
+        lines.push("| " + esc(row.label) + " | " + row.texts.map(function (text) { return esc(text); }).join(" | ") + " |");
+      });
+    }
+
     if (result.slip) {
       lines.push("", "### What if some pipeline pushes out", "", slipNote(result, currency, F), "", "| Measure | As it stands | " + esc(slipHeading(result, F)) + " |", "| --- | --- | --- |");
       slipRows(result, currency, F).forEach(function (row) {
@@ -590,6 +695,11 @@
     measures(result, currency, F).forEach(function (row) {
       pad(["Summary", row.label, row.value]);
     });
+    neededColumns(result).forEach(function (column, index) {
+      neededRows(result, currency, F).forEach(function (row) {
+        pad(["Coverage needed, " + column.heading.charAt(0).toLowerCase() + column.heading.slice(1), row.label, row.values[index] === "" ? row.texts[index] : row.values[index]]);
+      });
+    });
     if (result.slip) {
       pad(["Slippage what-if", "Push out percent, your own assumption", num(result.slip.byStage ? result.slip.pushedShare : result.slip.rate)]);
       slipRows(result, currency, F).forEach(function (row) {
@@ -656,6 +766,9 @@
     verdict: verdict,
     coverageNote: coverageNote,
     measures: measures,
+    neededColumns: neededColumns,
+    neededRows: neededRows,
+    neededNote: neededNote,
     chartRows: chartRows,
     reasonText: reasonText,
     lateNote: lateNote,

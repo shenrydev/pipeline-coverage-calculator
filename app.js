@@ -365,6 +365,26 @@
     });
   }
 
+  // Coverage needed, worked backwards: one column for the overall win rate
+  // and one more for the stage rates when any is typed.
+  function renderNeeded(result, code) {
+    var columns = Report.neededColumns(result);
+    byId("needed-note").textContent = Report.neededNote(result, F);
+    byId("needed-wrap").hidden = columns.length === 0;
+    var head = byId("needed-head");
+    empty(head);
+    ["Measure"].concat(columns.map(function (column) {
+      return column.heading;
+    })).forEach(function (text) {
+      var node = make("th", "", text);
+      node.setAttribute("scope", "col");
+      head.appendChild(node);
+    });
+    fillRows("needed-rows", Report.neededRows(result, code, F).map(function (row) {
+      return [row.label].concat(row.texts);
+    }));
+  }
+
   // The slippage what-if: the two short answers side by side, then the
   // figures behind them. Hidden until a push out percent is typed.
   function renderSlip(result, code) {
@@ -425,6 +445,7 @@
       body.appendChild(row);
     });
     byId("coverage-note").textContent = Report.coverageNote(result, F);
+    renderNeeded(result, code);
     renderSlip(result, code);
     renderDeals(result);
   }

@@ -204,6 +204,19 @@ As of Feb 15, 2027. An estimate from the numbers typed in and the deals loaded. 
 
 The coverage you need is 1 divided by your win rate: 1 / 0.25 = 4.0x. The popular "3x" rule is only right at a 33.3% win rate. Your win rate is lower than that, so 3x would leave you short.
 
+### Coverage needed, worked backwards
+
+Worked backwards from your own numbers: the gap to target divided by your win rate is the open pipeline it takes to close the gap, and that amount divided by the gap is the coverage you need. No rule of thumb is used. The stage column uses the win rates you typed for the stages, blended over the usable pipeline you have now. It assumes more pipeline would sit in the same mix of stages. A deal that does not exist yet has no stage, so the new pipeline needed in the table above still uses your overall win rate.
+
+| Measure | From your overall win rate | From your stage win rates |
+| --- | --- | --- |
+| Gap to target (target - closed won) | $1,000,000 - $380,000 = $620,000 | $1,000,000 - $380,000 = $620,000 |
+| Win rate used | 25%, your overall win rate | 32%, weighted pipeline / usable pipeline: $398,050 / $1,244,000 |
+| Open pipeline needed (gap / win rate) | $620,000 / 0.25 = $2,480,000 | $620,000 x $1,244,000 / $398,050 = $1,937,646 |
+| Coverage needed (pipeline needed / gap) | $2,480,000 / $620,000 = 4.0x | $1,937,646 / $620,000 = 3.1x |
+| Pipeline you have (usable) | $1,244,000, which is 2.0x the gap | $1,244,000, which is 2.0x the gap |
+| Pipeline short of what is needed (needed - have) | $2,480,000 - $1,244,000 = $1,236,000 short | $1,937,646 - $1,244,000 = $693,646 short |
+
 ### Weighted pipeline by stage
 
 | Stage | Deals | Open pipeline | Usable pipeline | Win rate | Weighted |
@@ -243,8 +256,8 @@ test("the Markdown summary for the example, word for word", () => {
 test("the Markdown summary for quick numbers has no deal sections", () => {
   const text = R.buildSummary(quick(), "USD", F);
   assert.match(text, /^## Pipeline Coverage Calculator\n\n\*\*Short by \$320,000\./);
-  assert.doesNotMatch(text, /### /);
-  assert.ok(text.endsWith("so 3x would leave you short.\n"));
+  assert.deepEqual(text.match(/^### .*$/gm), ["### Coverage needed, worked backwards"]);
+  assert.ok(text.endsWith("| Pipeline short of what is needed (needed - have) | $2,480,000 - $1,200,000 = $1,280,000 short |\n"));
 });
 
 test("the Markdown summary with nothing typed still reads as plain words", () => {
@@ -305,7 +318,7 @@ test("the CSV rows for the example", () => {
   const rows = R.buildCsvRows(exampleResult(), "USD", F);
   assert.deepEqual(rows[0], R.CSV_HEADERS);
   rows.forEach((row) => assert.equal(row.length, R.CSV_HEADERS.length));
-  assert.equal(rows.length, 1 + 7 + 15 + 5 + 5 + 4);
+  assert.equal(rows.length, 1 + 7 + 15 + 6 + 6 + 5 + 5 + 4);
   const find = (section, item) => rows.find((row) => row[0] === section && row[1] === item);
   assert.equal(find("Summary", "Verdict")[2], "Short by $221,950. You need 26 more deals created by Feb 19, 2027.");
   assert.equal(find("Summary", "Currency")[2], "USD");
@@ -322,8 +335,9 @@ test("the CSV rows for the example", () => {
 
 test("the CSV rows for quick numbers hold only the summary", () => {
   const rows = R.buildCsvRows(quick(), "USD", F);
-  assert.equal(rows.length, 1 + 7 + 13);
-  rows.slice(1).forEach((row) => assert.equal(row[0], "Summary"));
+  assert.equal(rows.length, 1 + 7 + 13 + 6);
+  rows.slice(1, 21).forEach((row) => assert.equal(row[0], "Summary"));
+  rows.slice(21).forEach((row) => assert.equal(row[0], "Coverage needed, from your overall win rate"));
 });
 
 test("the CSV rows with nothing typed have blanks, not words that look like numbers", () => {
@@ -753,4 +767,118 @@ test("a hostile column name and hostile group names are escaped in Markdown and 
   assert.equal(lines.filter((line) => line.startsWith("Group,'@SUM(1),")).length, 1);
   assert.equal(lines.filter((line) => line.startsWith('Group by,Column,"\'=HYPERLINK(')).length, 1);
   lines.forEach((line) => assert.doesNotMatch(line, /(^|,)"?[=+@]/, line));
+});
+
+// Coverage needed, worked backwards from the person's own win rate.
+const neededTexts = (result) => R.neededRows(result, "USD", F).map((row) => [row.label].concat(row.texts));
+
+test("quick numbers give one column, with every step of the arithmetic written out", () => {
+  const result = quick();
+  assert.deepEqual(R.neededColumns(result), [{ key: "overall", heading: "From your overall win rate" }]);
+  assert.deepEqual(neededTexts(result), [
+    ["Gap to target (target - closed won)", "$1,000,000 - $380,000 = $620,000"],
+    ["Win rate used", "25%, your overall win rate"],
+    ["Open pipeline needed (gap / win rate)", "$620,000 / 0.25 = $2,480,000"],
+    ["Coverage needed (pipeline needed / gap)", "$2,480,000 / $620,000 = 4.0x"],
+    ["Pipeline you have (open)", "$1,200,000, which is 1.9x the gap"],
+    ["Pipeline short of what is needed (needed - have)", "$2,480,000 - $1,200,000 = $1,280,000 short"],
+  ]);
+  assert.deepEqual(R.neededRows(result, "USD", F).map((row) => row.values[0]), [620000, 25, 2480000, 4, 1200000, 1280000]);
+});
+
+test("the example gives a second column from its stage rates, and the two columns are the figures the README gives", () => {
+  const result = exampleResult();
+  assert.deepEqual(R.neededColumns(result).map((column) => column.heading), ["From your overall win rate", "From your stage win rates"]);
+  const rows = neededTexts(result);
+  assert.deepEqual(rows[2], ["Open pipeline needed (gap / win rate)", "$620,000 / 0.25 = $2,480,000", "$620,000 x $1,244,000 / $398,050 = $1,937,646"]);
+  assert.deepEqual(rows[3], ["Coverage needed (pipeline needed / gap)", "$2,480,000 / $620,000 = 4.0x", "$1,937,646 / $620,000 = 3.1x"]);
+  assert.deepEqual(rows[5], ["Pipeline short of what is needed (needed - have)", "$2,480,000 - $1,244,000 = $1,236,000 short", "$1,937,646 - $1,244,000 = $693,646 short"]);
+  // The arithmetic on the page can be redone by hand from the figures shown.
+  assert.equal(Math.round((620000 * 1244000) / 398050), 1937646);
+  assert.equal(620000 / 0.25, 2480000);
+});
+
+test("the multiple worked backwards is the one the tool already showed as 1 / win rate", () => {
+  for (const winRate of [10, 25, 33.3, 50, 80]) {
+    const result = quick({ winRate });
+    const row = R.neededRows(result, "USD", F).find((item) => item.label === "Coverage needed (pipeline needed / gap)");
+    assert.ok(row.texts[0].endsWith(" = " + F.ratio(result.neededCoverage)), row.texts[0]);
+  }
+});
+
+test("more pipeline than needed, and exactly enough, are each said in plain words", () => {
+  const last = (changes) => neededTexts(quick(changes))[5][1];
+  assert.equal(last({ open: 4000000 }), "None. You have $1,520,000 more than the $2,480,000 needed");
+  assert.equal(last({ open: 2480000 }), "$2,480,000 - $2,480,000 = $0, exactly what is needed");
+  assert.equal(R.neededRows(quick({ open: 4000000 }), "USD", F)[5].values[0], 0);
+});
+
+test("the worked backwards table asks for what is missing and never shows a rule of thumb", () => {
+  assert.deepEqual(R.neededRows(quick({ target: null }), "USD", F), []);
+  assert.equal(R.neededNote(quick({ target: null }), F), "");
+  assert.deepEqual(R.neededRows(quick({ closed: 1200000 }), "USD", F), []);
+  assert.equal(R.neededNote(quick({ closed: 1200000 }), F), "The target is met, so no more open pipeline is needed.");
+  assert.deepEqual(R.neededRows(quick({ winRate: null }), "USD", F), []);
+  assert.equal(R.neededNote(quick({ winRate: null }), F), "Type a win rate to see how much open pipeline the gap takes.");
+  const zero = neededTexts(quick({ winRate: 0 }));
+  assert.equal(zero[2][1], "No amount is enough at a 0% win rate");
+  assert.equal(zero[3][1], "No amount is enough at a 0% win rate");
+  assert.equal(zero[5][1], "No amount is enough at a 0% win rate");
+  const noOpen = neededTexts(quick({ open: null }));
+  assert.equal(noOpen[4][1], "Needs more inputs");
+  assert.equal(noOpen[5][1], "Needs more inputs");
+  for (const result of [quick(), exampleResult(), quick({ winRate: 0 })]) {
+    const text = R.neededNote(result, F) + neededTexts(result).join(" ");
+    assert.doesNotMatch(text, /(^|[^.\d])\d+x\b|typical|benchmark|industry|NaN|Infinity|undefined|null/);
+  }
+  assert.match(R.neededNote(quick(), F), /No rule of thumb is used\.$/);
+});
+
+test("a tiny win rate is written out in the worked backwards table too", () => {
+  const rows = neededTexts(quick({ winRate: 0.04 }));
+  assert.equal(rows[1][1], "0.04%, your overall win rate");
+  assert.equal(rows[2][1], "$620,000 / 0.0004 = $1,550,000,000");
+  assert.equal(rows[3][1], "$1,550,000,000 / $620,000 = 2500.0x");
+});
+
+test("with deals and no stage rate typed there is one column and a pointer to the stage rates", () => {
+  const result = C.calculate(base, { deals: [{ row: 2, amount: 100000, stage: "A", owner: "x", closeDay: AS_OF + 5, createdDay: null }], hasClose: true });
+  assert.equal(R.neededColumns(result).length, 1);
+  assert.match(R.neededNote(result, F), /Type a win rate for a stage to see the same figures worked from your stage rates\.$/);
+  assert.equal(neededTexts(result)[4][0], "Pipeline you have (usable)");
+});
+
+test("stage rates with no overall win rate give the stage column on its own", () => {
+  const result = C.calculate(Object.assign({}, base, { winRate: null }), {
+    deals: [{ row: 2, amount: 100000, stage: "A", owner: "x", closeDay: AS_OF + 5, createdDay: null }],
+    stageRates: new Map([["A", 50]]),
+    hasClose: true,
+  });
+  assert.deepEqual(R.neededColumns(result).map((column) => column.key), ["byStage"]);
+  assert.deepEqual(neededTexts(result)[2], ["Open pipeline needed (gap / win rate)", "$620,000 x $100,000 / $50,000 = $1,240,000"]);
+  assert.match(R.buildSummary(result, "USD", F), /\| Measure \| From your stage win rates \|\n\| --- \| --- \|\n/);
+});
+
+test("the worked backwards figures are in the CSV as plain numbers, one section for each column", () => {
+  const rows = R.buildCsvRows(exampleResult(), "USD", F);
+  const section = (name) => rows.filter((row) => row[0] === name).map((row) => [row[1], row[2]]);
+  assert.deepEqual(section("Coverage needed, from your overall win rate"), [
+    ["Gap to target (target - closed won)", 620000],
+    ["Win rate used", 25],
+    ["Open pipeline needed (gap / win rate)", 2480000],
+    ["Coverage needed (pipeline needed / gap)", 4],
+    ["Pipeline you have (usable)", 1244000],
+    ["Pipeline short of what is needed (needed - have)", 1236000],
+  ]);
+  assert.deepEqual(section("Coverage needed, from your stage win rates"), [
+    ["Gap to target (target - closed won)", 620000],
+    ["Win rate used", 32],
+    ["Open pipeline needed (gap / win rate)", 1937646.02],
+    ["Coverage needed (pipeline needed / gap)", 3.13],
+    ["Pipeline you have (usable)", 1244000],
+    ["Pipeline short of what is needed (needed - have)", 693646.02],
+  ]);
+  const zero = R.buildCsvRows(quick({ winRate: 0 }), "USD", F).filter((row) => /^Coverage needed/.test(row[0]));
+  assert.equal(zero[2][2], "No amount is enough at a 0% win rate");
+  assert.equal(R.buildCsvRows(quick({ target: null }), "USD", F).filter((row) => /^Coverage needed/.test(row[0])).length, 0);
 });

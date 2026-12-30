@@ -22,6 +22,7 @@ The built-in example, with made-up numbers and deals, at 1280 pixels wide.
 - **Quick numbers:** quota or target for the period, closed won so far, open pipeline, historical win rate by amount, average sales cycle in days, days left in the period, and average deal size. Every field starts empty.
 - **A one line answer:** for the example it reads "Short by $221,950. You need 26 more deals created by Feb 19, 2027."
 - **The coverage this team needs, from its own win rate:** 1 divided by the win rate, not a rule of thumb. The page says that the popular "3x" figure is only right at a 33.3% win rate, and whether yours is above or below that.
+- **Coverage needed, worked backwards:** the gap to target divided by your win rate is the open pipeline it takes, and that amount divided by the gap is the coverage you need. The page shows each step of the arithmetic beside the pipeline you have, and how far short you are. With deals loaded and a stage win rate typed, it works the same figures a second time from your stage rates, side by side with the first.
 - **Gap, coverage and expected landing:** the gap to target, the coverage you have, the weighted pipeline, and where you are likely to land against the target.
 - **New pipeline still needed:** as an amount and as a number of deals, with the last day a deal can be created and still close in the period. If that day has passed, it says so.
 - **Slippage what-if:** type the percent of usable pipeline, by amount, that you expect to push out of the period. The page shows the short answer, coverage, expected landing and new deals needed with and without it, side by side. With deals loaded you can type a different percent for each stage. It is labelled as your own assumption, and the main answer does not change.
@@ -49,7 +50,7 @@ Open the [live demo](https://shenrydev.github.io/pipeline-coverage-calculator/),
 5. Optional: with deals loaded, type the days in a full period and a target for the next period, to see what the next period starts with.
 6. Read the short answer, then copy, download, print or share it.
 
-The file `sample-deals.csv` in this repository is the example's 40 deals. You can use it to see the shape of a file that works.
+The file `sample-deals.csv` in this repository is the example's 40 deals, with a Segment column to group by. You can use it to see the shape of a file that works.
 
 ## The deals file
 
@@ -68,6 +69,10 @@ The file `sample-deals.csv` in this repository is the example's 40 deals. You ca
 | Gap to target | target - closed won so far, never below zero |
 | Coverage you have | usable pipeline / gap to target |
 | Coverage you need | 1 / win rate |
+| Open pipeline needed | gap to target / win rate |
+| Coverage needed, worked backwards | open pipeline needed / gap to target, which is the same as 1 / win rate |
+| Open pipeline needed, from stage rates | gap to target / (weighted pipeline / usable pipeline), written on the page as gap x usable pipeline / weighted pipeline |
+| Pipeline short of what is needed | open pipeline needed - the pipeline you have, when that is above zero |
 | Weighted pipeline | open pipeline x win rate. With deals loaded: the sum over the stages of usable pipeline x that stage's win rate |
 | Expected landing | closed won + weighted pipeline |
 | Short of target | target - expected landing, when that is above zero |
@@ -83,6 +88,7 @@ The file `sample-deals.csv` in this repository is the example's 40 deals. You ca
 | Next period: weighted starting pipeline | the sum of each of those deals x its stage's win rate |
 
 - **Why 1 / win rate:** if you win 25% of the pipeline you open, each 1 of target needs 4 of pipeline. At 50% it needs 2. "3x" is the answer at a 33.3% win rate and at no other.
+- **Worked backwards from stage rates:** the stage version uses one blended rate, the weighted pipeline divided by the usable pipeline. It assumes more pipeline would sit in the same mix of stages as the usable pipeline you have now. It shows only when you typed a win rate for at least one stage. No multiple is ever suggested: both columns come from your own rates.
 - **Usable pipeline:** with no deals loaded, it is the open pipeline you typed. With deals loaded, it is the total of the deals less those that cannot close in time.
 - **Cannot close in time:** the close date is after the period ends, or the created date + the average sales cycle is after the period ends.
 - **Deals to check** stay in usable pipeline. A deal with no amount counts as zero.
@@ -95,7 +101,7 @@ The file `sample-deals.csv` in this repository is the example's 40 deals. You ca
 
 ## The example
 
-"Load an example" fills in made-up numbers: a target of $1,000,000, $380,000 closed won, a 25% win rate, a 40 day cycle, 44 days left as of Feb 15, 2027, and an average deal of $35,000. It loads 40 made-up deals with example stage win rates of 10%, 15%, 25%, 45% and 70%. It also fills in a made-up 20% of pipeline pushing out, 90 days in a full period, and a next period target of $1,100,000.
+"Load an example" fills in made-up numbers: a target of $1,000,000, $380,000 closed won, a 25% win rate, a 40 day cycle, 44 days left as of Feb 15, 2027, and an average deal of $35,000. It loads 40 made-up deals with example stage win rates of 10%, 15%, 25%, 45% and 70%. It also fills in a made-up 20% of pipeline pushing out, 90 days in a full period, and a next period target of $1,100,000. Each deal sits in one of three made-up segments, or in none, and three segments have a made-up figure for what they still have to close: $300,000, $220,000 and $100,000.
 
 > Short by $221,950. You need 26 more deals created by Feb 19, 2027.
 
@@ -126,6 +132,32 @@ The file `sample-deals.csv` in this repository is the example's 40 deals. You ca
 | Contract sent | 4 | $159,000 | $159,000 | 70% | $111,300 |
 
 It also flags 5 deals to check: 3 with a close date that has passed, 1 with no close date and 1 with no amount.
+
+### Coverage needed, worked backwards
+
+The example's overall win rate is a made-up 25%. Its made-up stage rates blend to 32% over the usable pipeline.
+
+| Measure | From your overall win rate | From your stage win rates |
+|---|---|---|
+| Gap to target (target - closed won) | $1,000,000 - $380,000 = $620,000 | $1,000,000 - $380,000 = $620,000 |
+| Win rate used | 25%, your overall win rate | 32%, weighted pipeline / usable pipeline: $398,050 / $1,244,000 |
+| Open pipeline needed (gap / win rate) | $620,000 / 0.25 = $2,480,000 | $620,000 x $1,244,000 / $398,050 = $1,937,646 |
+| Coverage needed (pipeline needed / gap) | $2,480,000 / $620,000 = 4.0x | $1,937,646 / $620,000 = 3.1x |
+| Pipeline you have (usable) | $1,244,000, which is 2.0x the gap | $1,244,000, which is 2.0x the gap |
+| Pipeline short of what is needed (needed - have) | $2,480,000 - $1,244,000 = $1,236,000 short | $1,937,646 - $1,244,000 = $693,646 short |
+
+### By segment
+
+The example's deals carry a made-up Segment column, and three of them leave it blank. The figures for what each segment still has to close are made up too.
+
+> You typed $620,000 for 3 groups. That adds up to the $620,000 still to close. The 1 group with no figure shows no coverage and no gap, because the gap is never split between groups.
+
+| Segment | Deals | Usable pipeline | Weighted | Still to close | Coverage | Expected gap |
+| --- | --- | --- | --- | --- | --- | --- |
+| Enterprise | 11 | $559,000 | $207,450 | $300,000 | 1.9x | $92,550 |
+| Mid-market | 15 | $460,000 | $140,600 | $220,000 | 2.1x | $79,400 |
+| Small business | 11 | $194,000 | $42,250 | $100,000 | 1.9x | $57,750 |
+| (unassigned) | 3 | $31,000 | $7,750 | Not typed |  |  |
 
 ### The slippage what-if
 
@@ -188,7 +220,8 @@ Details and how to check it yourself are in [SECURITY.md](SECURITY.md).
 - It is arithmetic on your own numbers. It assumes the future closes like the past, which is the part most likely to be wrong. It is an estimate, not a forecast.
 - There are no benchmarks in it. Every rate is one you type, and the example's numbers are made up.
 - One win rate and one cycle length stand in for every deal. Large deals, new segments and renewals often behave differently.
-- The coverage you need uses your overall win rate, and the expected landing uses the stage rates. If your stage rates are more hopeful than your overall rate, the two will not agree, and that is worth looking at.
+- The coverage you need uses your overall win rate, and the expected landing uses the stage rates. If your stage rates are more hopeful than your overall rate, the two will not agree, and that is worth looking at. The worked backwards table puts the two side by side.
+- The stage column of the worked backwards table assumes more pipeline would sit in the same mix of stages as today's usable pipeline. New pipeline usually starts early, so that column is the lower of the two figures when later stages win more often.
 - The push out percent is a guess you make, and the tool applies it evenly across a stage. Real slippage comes one deal at a time, and the by owner table does not use it.
 - The next period is counted in days, not calendar months. If this quarter has 90 days and the next has 91, type 91. It only holds deals already in the file, so it is a starting point and not that period's full pipeline. Pipeline you expect to push out is not added to it.
 - A link opened without the deals file shows the what-if on the open pipeline total, and no next period.
@@ -220,14 +253,14 @@ There are 547 tests. They run on Linux and Windows on every push.
 | File | What it is |
 |---|---|
 | `index.html` | The page |
-| `coverage.js` | The math: gap, coverage, weighted pipeline, timing rules, flags, owners, the slippage what-if and the next period. No DOM |
+| `coverage.js` | The math: gap, coverage, the pipeline needed worked backwards, weighted pipeline, timing rules, flags, owners, groups, the slippage what-if and the next period. No DOM |
 | `deals.js` | Reads amounts, dates and columns from the rows of a file, and counts what it skips. No DOM |
 | `csv.js` | Reads CSV text, and writes it with formula cells made safe |
 | `format.js` | Writes money, ratios, percents and dates |
 | `share.js` | Packs the quick numbers into a link and reads them back, refusing anything malformed |
-| `report.js` | Builds the verdict line, the what-if and next period rows, the Markdown summary and the CSV rows, and escapes every name from a file |
+| `report.js` | Builds the verdict line, the worked backwards rows, the what-if and next period rows, the owner and group notes, the Markdown summary and the CSV rows, and escapes every name from a file |
 | `chart.js` | Draws the four bars as plain SVG |
-| `sample.js` | The example's numbers and its 40 deals, built into the page |
+| `sample.js` | The example's numbers, its 40 deals and their made-up segments, built into the page |
 | `sample-deals.csv` | The same 40 made-up deals as a file |
 | `app.js` | Connects the fields and the file to the math and writes the results |
 | `guard.js` | Keeps the page hidden if another site tries to embed it |
