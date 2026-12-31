@@ -976,3 +976,246 @@ test("the overall version beside deals uses usable pipeline, not the total", () 
   assert.equal(r.needed.overall.have, 100000);
   assert.equal(r.needed.overall.pipeline, 2480000);
 });
+
+// Deal aging: days open from the created date to the as of date.
+const AGE_DAY = 20864;
+const aged = (deals, inputs, extra) =>
+  C.calculate(Object.assign({ target: 1000, closed: 0, winRate: 50, cycleDays: 30, daysLeft: 40, asOfDay: AGE_DAY }, inputs), Object.assign({ deals, hasCreated: true, hasClose: true }, extra));
+const ageDeal = (row, amount, daysAgo, stage) => ({ row, amount, stage: stage || "Proposal", owner: "Avery", closeDay: AGE_DAY + 10, createdDay: daysAgo === null ? null : AGE_DAY - daysAgo });
+
+test("days open are the as of date less the created date, and the threshold is the cycle length", () => {
+  const r = aged([ageDeal(2, 100, 10), ageDeal(3, 200, 30), ageDeal(4, 300, 31), ageDeal(5, 400, 90, "Negotiation")]);
+  assert.equal(r.aging.threshold, 30);
+  assert.equal(r.aging.thresholdIsOwn, false);
+  assert.deepEqual(r.aging.dated, { count: 4, amount: 1000 });
+  // Exactly the cycle length is not longer than it.
+  assert.deepEqual(r.aging.over, { count: 2, amount: 700 });
+  assert.equal(r.aging.average, (10 + 30 + 31 + 90) / 4);
+  assert.equal(r.aging.longest, 90);
+  assert.deepEqual(r.aging.items.map((item) => [item.row, item.days, item.over]), [[5, 90, true], [4, 31, true], [3, 30, false], [2, 10, false]]);
+});
+
+test("a number of days typed for aging replaces the cycle length, and nothing else ever does", () => {
+  const deals = [ageDeal(2, 100, 10), ageDeal(3, 200, 30), ageDeal(4, 300, 31), ageDeal(5, 400, 90)];
+  const typed = aged(deals, { agingDays: 60 });
+  assert.equal(typed.aging.threshold, 60);
+  assert.equal(typed.aging.thresholdIsOwn, true);
+  assert.deepEqual(typed.aging.over, { count: 1, amount: 400 });
+  assert.deepEqual(aged(deals, { agingDays: 0 }).aging.over, { count: 4, amount: 1000 });
+  // With no cycle length and no typed number there is no threshold at all.
+  const none = aged(deals, { cycleDays: null });
+  assert.equal(none.aging.threshold, null);
+  assert.deepEqual(none.aging.over, { count: 0, amount: 0 });
+  assert.ok(none.aging.items.every((item) => item.over === false));
+  for (const bad of [-5, "abc", NaN, Infinity, null, undefined, {}]) assert.equal(aged(deals, { agingDays: bad }).aging.threshold, 30, String(bad));
+  assert.equal(aged(deals, { agingDays: 99999 }).aging.threshold, C.MAX_DAYS);
+  assert.equal(aged(deals, { agingDays: 45.9 }).aging.threshold, 45);
+});
+
+test("aging by stage counts each stage's own deals, and leaves out deals with no created date or one in the future", () => {
+  const r = aged([ageDeal(2, 100, 10), ageDeal(3, 200, 50), ageDeal(4, 300, 70, "Negotiation"), ageDeal(5, 50, null, "Negotiation"), ageDeal(6, 25, -3)]);
+  assert.deepEqual(r.aging.noCreated, { count: 1, amount: 50 });
+  assert.deepEqual(r.aging.future, { count: 1, amount: 25 });
+  assert.deepEqual(r.aging.dated, { count: 3, amount: 600 });
+  assert.deepEqual(r.aging.stages, [
+    { name: "Proposal", count: 2, amount: 300, days: 60, average: 30, longest: 50, over: { count: 1, amount: 200 }, noCreated: 0 },
+    { name: "Negotiation", count: 1, amount: 300, days: 70, average: 70, longest: 70, over: { count: 1, amount: 300 }, noCreated: 1 },
+  ]);
+});
+
+test("aging lists the deals open longest and counts the rest, and is off with no created date at all", () => {
+  const many = [];
+  for (let i = 0; i < 40; i++) many.push(ageDeal(i + 2, 10, i));
+  const r = aged(many);
+  assert.equal(r.aging.items.length, C.MAX_AGED);
+  assert.equal(r.aging.more, 15);
+  assert.equal(r.aging.items[0].days, 39);
+  assert.equal(aged([ageDeal(2, 100, null)], {}, { hasCreated: false }).aging, null);
+  assert.equal(aged([ageDeal(2, 100, null)], {}, { hasCreated: true }).aging.dated.count, 0);
+  assert.equal(C.calculate({ target: 1000, open: 500, winRate: 50, asOfDay: AGE_DAY }, null).aging, null);
+});
+
+test("aging uses the as of date it is given and never the clock", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "coverage.js"), "utf8");
+  assert.doesNotMatch(src, /Date\.now|new Date\(\)/);
+  const deals = [ageDeal(2, 100, 10)];
+  assert.equal(aged(deals, { asOfDay: AGE_DAY + 5 }).aging.items[0].days, 15);
+});
+
+// Usable pipeline by close month.
+const D2 = (y, m, d) => Math.round(Date.UTC(y, m - 1, d) / 86400000);
+const monthDeal = (amount, closeDay, stage) => ({ row: 2, amount, stage: stage || "Proposal", owner: "Avery", closeDay, createdDay: null });
+const byMonth = (deals, inputs, extra) =>
+  C.calculate(Object.assign({ target: 1000, closed: 0, winRate: 50, daysLeft: 75, asOfDay: D2(2027, 1, 15) }, inputs), Object.assign({ deals, hasClose: true }, extra));
+
+test("usable pipeline is added up by the month of the close date, from the as of date to the period end", () => {
+  const r = byMonth([
+    monthDeal(100, D2(2027, 1, 10)), monthDeal(200, D2(2027, 1, 15)), monthDeal(300, D2(2027, 1, 31)), monthDeal(400, D2(2027, 2, 1)),
+    monthDeal(500, D2(2027, 3, 31), "Negotiation"), monthDeal(600, D2(2027, 4, 1)), monthDeal(700, null),
+  ], {}, { stageRates: new Map([["Negotiation", 80]]) });
+  assert.equal(F.isoDate(r.periodEndDay), "2027-03-31");
+  assert.deepEqual(r.months.rows.map((row) => [row.kind, row.key, row.count, row.usableAmount, row.weighted]), [
+    ["passed", undefined, 1, 100, 50],
+    ["month", "2027-01", 2, 500, 250],
+    ["month", "2027-02", 1, 400, 200],
+    ["month", "2027-03", 1, 500, 400],
+    ["none", undefined, 1, 700, 350],
+  ]);
+  // The rows add up to usable pipeline. The deal closing after the period is not usable.
+  assert.equal(r.months.rows.reduce((sum, row) => sum + row.usableAmount, 0), r.usable);
+  assert.deepEqual(r.months.rows.filter((row) => row.kind === "month").map((row) => [F.isoDate(row.fromDay), F.isoDate(row.toDay), row.whole]), [
+    ["2027-01-15", "2027-01-31", false], ["2027-02-01", "2027-02-28", true], ["2027-03-01", "2027-03-31", true],
+  ]);
+});
+
+test("a month has coverage and a gap only against a figure typed for it, and no target is ever split", () => {
+  const deals = [monthDeal(300, D2(2027, 1, 31)), monthDeal(400, D2(2027, 2, 1)), monthDeal(500, D2(2027, 3, 31))];
+  const none = byMonth(deals);
+  none.months.rows.forEach((row) => assert.deepEqual([row.target, row.coverage, row.gap], [null, null, null]));
+  assert.deepEqual(none.months.split, { typedCount: 0, typedTotal: 0, restCount: 3, rest: 1000, over: 0 });
+  const typed = byMonth(deals, {}, { monthTargets: new Map([["2027-02", 250], ["2027-03", 2000], ["2026-12", 5], ["__proto__", 9], ["passed", 7]]) });
+  const rows = typed.months.rows;
+  assert.deepEqual([rows[1].target, rows[1].coverage, rows[1].gap], [null, null, null]);
+  assert.deepEqual([rows[2].target, rows[2].coverage, rows[2].gap], [250, 1.6, 50]);
+  assert.deepEqual([rows[3].target, rows[3].coverage, rows[3].gap], [2000, 0.25, 1750]);
+  assert.deepEqual([rows[0].target, rows[4].target], [null, null]);
+  assert.deepEqual(typed.months.split, { typedCount: 2, typedTotal: 2250, restCount: 1, rest: 0, over: 1250 });
+  for (const bad of [-1, "x", NaN, Infinity]) assert.equal(byMonth(deals, {}, { monthTargets: new Map([["2027-02", bad]]) }).months.rows[2].target, null);
+  assert.equal(byMonth(deals, {}, { monthTargets: { "2027-02": 5 } }).months.rows[2].target, null);
+});
+
+test("the by month view needs a period end, copes with a year end, and is not built for a very long period", () => {
+  assert.equal(byMonth([monthDeal(1, D2(2027, 1, 20))], { daysLeft: null }).months, null);
+  const year = byMonth([monthDeal(10, D2(2027, 12, 31)), monthDeal(20, D2(2028, 1, 1))], { asOfDay: D2(2027, 12, 20), daysLeft: 30 });
+  assert.deepEqual(year.months.rows.map((row) => [row.key, row.usableAmount]), [[undefined, 0], ["2027-12", 10], ["2028-01", 20], [undefined, 0]]);
+  const long = byMonth([monthDeal(1, D2(2027, 1, 20))], { daysLeft: 3000 });
+  assert.equal(long.months.tooMany, true);
+  assert.deepEqual(long.months.rows, []);
+  const edge = byMonth([monthDeal(1, D2(2027, 1, 20))], { asOfDay: D2(2027, 1, 1), daysLeft: 729 });
+  assert.equal(edge.months.tooMany, false);
+  assert.equal(edge.months.rows.length, 24 + 2);
+  assert.equal(C.calculate({ target: 1000, open: 500, winRate: 50, daysLeft: 30, asOfDay: AGE_DAY }, null).months, null);
+  // A deal set aside as too new is not usable, so it is in no month.
+  const fresh = byMonth([{ row: 2, amount: 50, stage: "Proposal", owner: "A", closeDay: D2(2027, 2, 1), createdDay: D2(2027, 1, 14) }], { cycleDays: 200 });
+  assert.equal(fresh.months.rows.reduce((sum, row) => sum + row.count, 0), 0);
+});
+
+// Two files of the same deals, matched by the deal ID.
+const idDeal = (id, amount, stage, closeDay, row) => ({ row: row || 2, id, amount, stage, owner: "Avery", closeDay: closeDay === undefined ? 100 : closeDay, createdDay: null });
+const RATES = new Map([["Discovery", 10], ["Proposal", 30], ["Negotiation", 60], ["Same", 30]]);
+
+test("deals are matched by ID: added, removed, amount, stage and close date changes are each counted", () => {
+  const earlier = [idDeal("A", 100, "Discovery", 100), idDeal("B", 200, "Proposal", 100), idDeal("C", 300, "Negotiation", 100), idDeal("D", 400, "Proposal", 100), idDeal("E", 50, "Proposal", 100)];
+  const now = [idDeal("A", 150, "Proposal", 130), idDeal("B", 180, "Discovery", 93), idDeal("C", 300, "Negotiation", 100), idDeal("E", 50, "Same", 100), idDeal("F", 70, "Discovery", 100)];
+  const c = C.compare(now, earlier, { stageRates: RATES });
+  assert.equal(c.matched, 4);
+  assert.deepEqual([c.nowCount, c.earlierCount, c.leftCount], [5, 5, 0]);
+  const k = c.kinds;
+  assert.deepEqual([k.added.count, k.added.amount, k.added.items[0].id], [1, 70, "F"]);
+  assert.deepEqual([k.removed.count, k.removed.amount, k.removed.items[0].id], [1, 400, "D"]);
+  assert.deepEqual([k.amountUp.count, k.amountUp.amount, k.amountDown.count, k.amountDown.amount], [1, 50, 1, 20]);
+  assert.deepEqual([k.stageForward.count, k.stageForward.items[0].id, k.stageBack.count, k.stageBack.items[0].id], [1, "A", 1, "B"]);
+  // The same win rate for both stages gives no direction.
+  assert.deepEqual([k.stageMoved.count, k.stageMoved.items[0].id], [1, "E"]);
+  assert.deepEqual([k.closePushed.count, k.closePushed.days, k.closePushed.longest, k.closePushed.averageDays, k.closePushed.items[0].days], [1, 30, 30, 30, 30]);
+  assert.deepEqual([k.closePulled.count, k.closePulled.days, k.closePulled.items[0].before, k.closePulled.items[0].after], [1, 7, 100, 93]);
+  assert.deepEqual(c.bridge, { earlier: 1050, added: 70, removed: 400, up: 50, down: 20, other: 0, now: 750 });
+  assert.equal(c.bridge.earlier + c.bridge.added - c.bridge.removed + c.bridge.up - c.bridge.down + c.bridge.other, c.bridge.now);
+});
+
+test("a stage move has a direction only when both stages have a different win rate typed", () => {
+  const move = (rates) => C.compare([idDeal("A", 1, "Negotiation")], [idDeal("A", 1, "Proposal")], { stageRates: rates }).kinds;
+  assert.equal(move(RATES).stageForward.count, 1);
+  assert.equal(move(new Map([["Proposal", 30]])).stageMoved.count, 1);
+  assert.equal(move(new Map()).stageMoved.count, 1);
+  assert.equal(move(undefined).stageMoved.count, 1);
+  assert.equal(move({ Proposal: 1, Negotiation: 2 }).stageMoved.count, 1);
+  assert.equal(move(new Map([["Proposal", 60], ["Negotiation", 30]])).stageBack.count, 1);
+});
+
+test("a row with no ID, or with an ID a file holds twice, is left out of both sides and counted", () => {
+  const earlier = [idDeal("A", 100, "Proposal"), idDeal("B", 10, "Proposal"), idDeal("B", 20, "Proposal"), idDeal("", 5, "Proposal"), idDeal("C", 40, "Proposal")];
+  const now = [idDeal("A", 100, "Proposal"), idDeal("B", 30, "Proposal"), idDeal("C", 1, "Proposal"), idDeal("C", 2, "Proposal"), { row: 9, amount: 7, stage: "Proposal" }];
+  const c = C.compare(now, earlier, {});
+  assert.equal(c.matched, 1);
+  // B is twice in the earlier file and C twice in the file now, so neither is added, removed or changed.
+  Object.keys(c.kinds).forEach((name) => assert.equal(c.kinds[name].count, 0, name));
+  assert.deepEqual(c.left.earlier, { blank: { count: 1, amount: 5 }, duplicate: { count: 3, amount: 70 } });
+  assert.deepEqual(c.left.now, { blank: { count: 1, amount: 7 }, duplicate: { count: 3, amount: 33 } });
+  assert.equal(c.leftCount, 8);
+  assert.equal(c.bridge.other, 40 - 75);
+  assert.equal(c.bridge.earlier + c.bridge.other, c.bridge.now);
+});
+
+test("a removed deal that sits in a closed stage of the file loaded now says so", () => {
+  const c = C.compare([idDeal("A", 1, "Proposal")], [idDeal("A", 1, "Proposal"), idDeal("W", 500, "Negotiation"), idDeal("X", 80, "Proposal")], {
+    nowClosed: [{ id: "W", stage: "Closed Won" }, { id: "W", stage: "Closed Lost" }, null, { id: 5 }, { id: "A", stage: "Closed Lost" }],
+  });
+  assert.equal(c.kinds.removed.count, 2);
+  assert.deepEqual(c.kinds.removed.nowClosed, { count: 1, amount: 500 });
+  assert.deepEqual(c.kinds.removed.items.map((item) => [item.id, item.before, item.after]), [["W", "Negotiation", "Closed Won"], ["X", "Proposal", null]]);
+});
+
+test("stage and close date changes are not looked for when a file has no such column, and a blank date is no move", () => {
+  const earlier = [idDeal("A", 1, "Proposal", 100), idDeal("B", 1, "Proposal", null)];
+  const now = [idDeal("A", 1, "Negotiation", 120), idDeal("B", 1, "Proposal", 120)];
+  const off = C.compare(now, earlier, { stageRates: RATES, hasStage: false, hasClose: false });
+  assert.equal(off.kinds.stageForward.count + off.kinds.stageMoved.count + off.kinds.closePushed.count, 0);
+  const on = C.compare(now, earlier, { stageRates: RATES });
+  assert.deepEqual([on.kinds.stageForward.count, on.kinds.closePushed.count], [1, 1]);
+});
+
+test("each kind lists its largest deals first, up to a cap, and counts the rest", () => {
+  const now = [];
+  for (let i = 0; i < 60; i++) now.push(idDeal("N" + String(i).padStart(2, "0"), i + 1, "Proposal"));
+  const c = C.compare(now, [], {});
+  assert.equal(c.kinds.added.count, 60);
+  assert.equal(c.kinds.added.items.length, C.MAX_CHANGES);
+  assert.equal(c.kinds.added.more, 35);
+  assert.equal(c.kinds.added.items[0].id, "N59");
+  assert.equal(c.kinds.added.all, undefined);
+});
+
+test("comparing copes with hostile and broken input", () => {
+  for (const bad of [null, undefined, "x", 5, {}]) {
+    const c = C.compare(bad, bad, bad);
+    assert.deepEqual([c.matched, c.nowCount, c.earlierCount], [0, 0, 0]);
+  }
+  const odd = [null, 5, "x", idDeal("__proto__", 10, "constructor"), idDeal("toString", -5, "x"), idDeal("hasOwnProperty", "abc", "x"), { id: {}, amount: 3 }];
+  const c = C.compare(odd, [idDeal("__proto__", 20, "__proto__")], { stageRates: new Map() });
+  assert.equal(c.matched, 1);
+  assert.equal(c.kinds.amountDown.amount, 10);
+  assert.equal(c.kinds.added.count, 2);
+  assert.equal({}.polluted, undefined);
+  assert.equal(Object.prototype.amount, undefined);
+});
+
+test("calculate sets the two files side by side with the same inputs, and the gap of its own day when closed won is typed", () => {
+  const inputs = { target: 1000, closed: 400, winRate: 50, cycleDays: 30, daysLeft: 40, asOfDay: AGE_DAY };
+  const now = [idDeal("A", 300, "Proposal", AGE_DAY + 10), idDeal("B", 200, "Proposal", AGE_DAY + 60)];
+  const earlier = [idDeal("A", 250, "Proposal", AGE_DAY + 10), idDeal("B", 200, "Proposal", AGE_DAY + 20)];
+  const run = (closed) => C.calculate(inputs, { deals: now, hasClose: true, earlier: { deals: earlier, closed, hasStage: true, hasClose: true, idLabel: "Deal ID" } }).compare;
+  const same = run(null);
+  assert.equal(same.closedIsOwn, false);
+  assert.deepEqual(same.earlier, { count: 2, open: 450, late: 0, usable: 450, weighted: 225, remaining: 600, coverage: 0.75 });
+  assert.deepEqual(same.now, { count: 2, open: 500, late: 200, usable: 300, weighted: 150, remaining: 600, coverage: 0.5 });
+  const own = run(100);
+  assert.equal(own.closedIsOwn, true);
+  assert.equal(own.earlier.remaining, 900);
+  assert.equal(own.earlier.coverage, 0.5);
+  assert.equal(own.now.remaining, 600);
+  for (const bad of [-1, "x", NaN]) assert.equal(run(bad).closedIsOwn, false);
+});
+
+test("with no earlier file there is no comparison, and the other figures are the same with one", () => {
+  const inputs = { target: 1000, closed: 400, winRate: 50, cycleDays: 30, daysLeft: 40, asOfDay: AGE_DAY };
+  const now = [idDeal("A", 300, "Proposal", AGE_DAY + 10)];
+  const without = C.calculate(inputs, { deals: now, hasClose: true });
+  assert.equal(without.compare, null);
+  const withIt = C.calculate(inputs, { deals: now, hasClose: true, earlier: { deals: [idDeal("A", 1, "Proposal")] } });
+  assert.ok(withIt.compare);
+  withIt.compare = null;
+  assert.deepEqual(withIt, without);
+  assert.equal(C.calculate(inputs, { deals: now, earlier: { deals: "x" } }).compare, null);
+  assert.equal(C.calculate(Object.assign({ open: 5 }, inputs), null).compare, null);
+});

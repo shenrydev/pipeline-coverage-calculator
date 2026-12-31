@@ -13,6 +13,13 @@
   var NO_GROUP = "(unassigned)";
   // The most flagged deals listed one by one. The counts cover all of them.
   var MAX_FLAGGED = 25;
+  // The most deals listed by days open, longest first.
+  var MAX_AGED = 25;
+  // The most months the by month table holds. A longer period shows none.
+  var MAX_MONTHS = 24;
+  // The most deals listed for each kind of change between two files.
+  var MAX_CHANGES = 25;
+  var DAY_MS = 86400000;
 
   // A number of zero or more, capped at `max`. Anything else, such as a blank,
   // text, a negative number or infinity, is null: the input is missing.
@@ -123,6 +130,195 @@
     return out;
   }
 
+  // The calendar month a day number falls in, counted in months from year 0.
+  function monthOf(day) {
+    var date = new Date(day * DAY_MS);
+    return date.getUTCFullYear() * 12 + date.getUTCMonth();
+  }
+
+  function firstDayOf(month) {
+    return Math.round(Date.UTC(Math.floor(month / 12), month % 12, 1) / DAY_MS);
+  }
+
+  // "2027-03" for a month counted from year 0. Made from numbers only, so it
+  // is safe to use as the name of a typed figure.
+  function monthKey(month) {
+    var number = (month % 12) + 1;
+    return Math.floor(month / 12) + "-" + (number < 10 ? "0" : "") + number;
+  }
+
+  // The deals of one file by their ID. A deal with no ID, or with an ID that
+  // another row of the same file has too, cannot be matched with anything.
+  function byId(deals) {
+    var out = { map: new Map(), repeated: new Set(), blank: tally(), duplicate: tally(), count: 0, amount: 0 };
+    var seen = new Map();
+    deals.forEach(function (deal) {
+      if (!deal || typeof deal !== "object") return;
+      var amount = clean(deal.amount, MAX_MONEY);
+      var entry = {
+        id: typeof deal.id === "string" ? deal.id : "",
+        row: typeof deal.row === "number" ? deal.row : null,
+        amount: amount === null ? 0 : amount,
+        stage: typeof deal.stage === "string" ? deal.stage : "",
+        closeDay: cleanDay(deal.closeDay),
+      };
+      out.count++;
+      out.amount += entry.amount;
+      if (entry.id === "") add(out.blank, entry.amount);
+      else if (seen.has(entry.id)) {
+        out.repeated.add(entry.id);
+        seen.get(entry.id).push(entry);
+      } else seen.set(entry.id, [entry]);
+    });
+    seen.forEach(function (entries, id) {
+      if (entries.length === 1) out.map.set(id, entries[0]);
+      else
+        entries.forEach(function (entry) {
+          add(out.duplicate, entry.amount);
+        });
+    });
+    return out;
+  }
+
+  // What changed between two files of open deals, matched by the deal ID.
+  //   nowDeals, earlierDeals  lists from deals.js, each deal with an `id`
+  //   options  { stageRates, nowClosed, hasStage, hasClose }
+  //     stageRates  a Map from stage name to the win rate typed for it. A
+  //                 stage counts as further along when its rate is higher.
+  //                 With no rate typed for either stage, a move has no
+  //                 direction.
+  //     nowClosed   the rows of the file loaded now that were left out for
+  //                 being in a closed, won or lost stage: { id, stage }.
+  //     hasStage, hasClose  false when either file has no such column.
+  // Each kind of change has a count, an amount, and the first few deals.
+  function compare(nowDeals, earlierDeals, options) {
+    var settings = options || {};
+    var now = byId(Array.isArray(nowDeals) ? nowDeals : []);
+    var earlier = byId(Array.isArray(earlierDeals) ? earlierDeals : []);
+    var hasStage = settings.hasStage !== false;
+    var hasClose = settings.hasClose !== false;
+    var closedNow = new Map();
+    if (Array.isArray(settings.nowClosed))
+      settings.nowClosed.forEach(function (entry) {
+        if (entry && typeof entry.id === "string" && !closedNow.has(entry.id)) closedNow.set(entry.id, typeof entry.stage === "string" ? entry.stage : "");
+      });
+    function kind() {
+      return { count: 0, amount: 0, all: [] };
+    }
+    var kinds = {
+      added: kind(),
+      removed: kind(),
+      amountUp: kind(),
+      amountDown: kind(),
+      stageForward: kind(),
+      stageBack: kind(),
+      stageMoved: kind(),
+      closePushed: kind(),
+      closePulled: kind(),
+    };
+    function note(name, amount, item) {
+      kinds[name].count++;
+      kinds[name].amount += amount;
+      kinds[name].all.push(item);
+    }
+    var matched = 0;
+    // An ID repeated in either file is left out of both sides.
+    function usable(id) {
+      return !now.repeated.has(id) && !earlier.repeated.has(id);
+    }
+    var skippedNow = tally();
+    var skippedEarlier = tally();
+    kinds.removed.nowClosed = tally();
+    kinds.closePushed.days = 0;
+    kinds.closePushed.longest = 0;
+    kinds.closePulled.days = 0;
+    kinds.closePulled.longest = 0;
+    now.map.forEach(function (deal, id) {
+      if (!usable(id)) {
+        add(skippedNow, deal.amount);
+        return;
+      }
+      var before = earlier.map.get(id);
+      if (!before) {
+        note("added", deal.amount, { id: id, row: deal.row, amount: deal.amount, value: deal.amount, before: null, after: deal.stage, days: null });
+        return;
+      }
+      matched++;
+      var change = deal.amount - before.amount;
+      if (Math.abs(change) >= 0.005)
+        note(change > 0 ? "amountUp" : "amountDown", Math.abs(change), { id: id, row: deal.row, amount: Math.abs(change), value: deal.amount, before: before.amount, after: deal.amount, days: null });
+      if (hasStage && deal.stage !== before.stage) {
+        var rateNow = lookup(settings.stageRates, deal.stage);
+        var rateBefore = lookup(settings.stageRates, before.stage);
+        var way = rateNow === null || rateBefore === null || rateNow === rateBefore ? "stageMoved" : rateNow > rateBefore ? "stageForward" : "stageBack";
+        note(way, deal.amount, { id: id, row: deal.row, amount: deal.amount, value: deal.amount, before: before.stage, after: deal.stage, days: null });
+      }
+      if (hasClose && deal.closeDay !== null && before.closeDay !== null && deal.closeDay !== before.closeDay) {
+        var days = Math.abs(deal.closeDay - before.closeDay);
+        var moved = kinds[deal.closeDay > before.closeDay ? "closePushed" : "closePulled"];
+        moved.days += days;
+        moved.longest = Math.max(moved.longest, days);
+        note(deal.closeDay > before.closeDay ? "closePushed" : "closePulled", deal.amount, { id: id, row: deal.row, amount: deal.amount, value: deal.amount, before: before.closeDay, after: deal.closeDay, days: days });
+      }
+    });
+    earlier.map.forEach(function (deal, id) {
+      if (!usable(id)) {
+        add(skippedEarlier, deal.amount);
+        return;
+      }
+      if (now.map.has(id)) return;
+      var item = { id: id, row: deal.row, amount: deal.amount, value: deal.amount, before: deal.stage, after: null, days: null };
+      // Where it went, when the file loaded now still has the row.
+      if (closedNow.has(id)) {
+        item.after = closedNow.get(id);
+        add(kinds.removed.nowClosed, deal.amount);
+      }
+      note("removed", deal.amount, item);
+    });
+    Object.keys(kinds).forEach(function (name) {
+      var entry = kinds[name];
+      // Largest first, and by ID after that, so the list does not depend on
+      // the order of the rows in a file.
+      entry.all.sort(function (a, b) {
+        return b.amount - a.amount || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      });
+      entry.items = entry.all.slice(0, MAX_CHANGES);
+      entry.more = entry.all.length - entry.items.length;
+      delete entry.all;
+    });
+    ["closePushed", "closePulled"].forEach(function (name) {
+      kinds[name].averageDays = kinds[name].count > 0 ? kinds[name].days / kinds[name].count : null;
+    });
+    // Rows that could not be matched, on each side: no ID, or an ID that is
+    // there more than once.
+    var left = {
+      now: { blank: now.blank, duplicate: { count: now.duplicate.count + skippedNow.count, amount: now.duplicate.amount + skippedNow.amount } },
+      earlier: { blank: earlier.blank, duplicate: { count: earlier.duplicate.count + skippedEarlier.count, amount: earlier.duplicate.amount + skippedEarlier.amount } },
+    };
+    var leftNow = left.now.blank.amount + left.now.duplicate.amount;
+    var leftEarlier = left.earlier.blank.amount + left.earlier.duplicate.amount;
+    return {
+      matched: matched,
+      nowCount: now.count,
+      earlierCount: earlier.count,
+      hasStage: hasStage,
+      hasClose: hasClose,
+      kinds: kinds,
+      left: left,
+      leftCount: left.now.blank.count + left.now.duplicate.count + left.earlier.blank.count + left.earlier.duplicate.count,
+      // From the earlier open pipeline to the open pipeline now, step by step.
+      bridge: {
+        earlier: earlier.amount,
+        added: kinds.added.amount,
+        removed: kinds.removed.amount,
+        up: kinds.amountUp.amount,
+        down: kinds.amountDown.amount,
+        other: leftNow - leftEarlier,
+        now: now.amount,
+      },
+    };
+  }
+
   // inputs: { target, closed, open, winRate, cycleDays, daysLeft, avgDeal, asOfDay,
   //           slip, periodDays, nextTarget }
   //   winRate is a percent from 0 to 100. asOfDay is a day number.
@@ -131,8 +327,11 @@
   //   periodDays  the length of a full period in days. The next period starts
   //               the day after this one ends and runs that many days.
   //   nextTarget  the target for the next period.
+  //   agingDays   the number of days after which a deal counts as open too
+  //               long. Left out, the average sales cycle is used.
   // loaded: null, or { deals, stageRates, stageSlips, ownerTargets, hasOwner,
-  //                    groupTargets, hasGroup }
+  //                    groupTargets, hasGroup, hasCreated, monthTargets,
+  //                    earlier, nowClosed }
   //   deals         the list from deals.js
   //   stageRates    a Map from stage name to a win rate percent. A stage that
   //                 is not in it uses the overall win rate.
@@ -148,6 +347,15 @@
   //   hasGroup      true when the deals carry a group, from a column the
   //                 person picked.
   //   groupLabel    the header of that column, to name the table.
+  //   hasCreated    true when a created date column is picked.
+  //   monthTargets  a Map from a month, written as 2027-03, to the amount
+  //                 that month still has to close. A month that is not in it
+  //                 has no figure: a target is never split between months.
+  //   earlier       null, or an earlier file of the same deals to compare
+  //                 with: { deals, closed, hasStage, hasClose }. `closed` is
+  //                 closed won on the day of that file, when it is known.
+  //   nowClosed     the rows of the file loaded now that sit in a closed,
+  //                 won or lost stage, as deals.js lists them.
   function calculate(inputs, loaded) {
     var source = inputs || {};
     var target = clean(source.target, MAX_MONEY);
@@ -160,6 +368,8 @@
     var slip = clean(source.slip, 100);
     var periodDays = clean(source.periodDays, MAX_DAYS);
     var nextTarget = clean(source.nextTarget, MAX_MONEY);
+    var agingDays = clean(source.agingDays, MAX_DAYS);
+    if (agingDays !== null) agingDays = Math.floor(agingDays);
     if (daysLeft !== null) daysLeft = Math.floor(daysLeft);
     if (cycleDays !== null) cycleDays = Math.ceil(cycleDays);
     if (periodDays !== null) periodDays = Math.floor(periodDays);
@@ -186,6 +396,7 @@
         slip: slip,
         periodDays: periodDays,
         nextTarget: nextTarget,
+        agingDays: agingDays,
       },
       hasTarget: hasTarget,
       met: met,
@@ -205,6 +416,9 @@
       groupLabel: "",
       slip: null,
       next: null,
+      aging: null,
+      months: null,
+      compare: null,
     };
 
     var open;
@@ -230,6 +444,57 @@
       var ownerMap = new Map();
       var hasGroup = loaded.hasGroup === true;
       var groupMap = new Map();
+      // Days open: the as of date less the created date. A deal counts as
+      // open too long past the person's own number of days, or their average
+      // sales cycle when they typed none. There is no other threshold.
+      var agingLimit = agingDays !== null ? agingDays : cycleDays;
+      var aging = {
+        threshold: agingLimit,
+        thresholdIsOwn: agingDays !== null,
+        dated: tally(),
+        noCreated: tally(),
+        future: tally(),
+        over: tally(),
+        days: 0,
+        average: null,
+        longest: null,
+        stages: [],
+        items: [],
+        more: 0,
+      };
+      var agingMap = new Map();
+      var aged = [];
+      var anyCreated = false;
+      // Usable pipeline by the month of the close date, from the as of date
+      // to the end of the period.
+      var months = null;
+      if (asOfDay !== null && periodEndDay !== null) {
+        var firstMonth = monthOf(asOfDay);
+        var lastMonth = monthOf(periodEndDay);
+        months = { fromDay: asOfDay, toDay: periodEndDay, tooMany: lastMonth - firstMonth + 1 > MAX_MONTHS, rows: [], split: null };
+        if (!months.tooMany) {
+          var monthRow = function (kind, month) {
+            var row = bucket(kind === "month" ? monthKey(month) : kind);
+            row.kind = kind;
+            delete row.name;
+            if (kind === "month") {
+              row.key = monthKey(month);
+              row.year = Math.floor(month / 12);
+              row.month = (month % 12) + 1;
+              // The part of the month that is inside the period.
+              row.fromDay = Math.max(asOfDay, firstDayOf(month));
+              row.toDay = Math.min(periodEndDay, firstDayOf(month + 1) - 1);
+              row.whole = row.fromDay === firstDayOf(month) && row.toDay === firstDayOf(month + 1) - 1;
+            }
+            months.rows.push(row);
+            return row;
+          };
+          months.passed = monthRow("passed");
+          months.byMonth = [];
+          for (var month = firstMonth; month <= lastMonth; month++) months.byMonth.push(monthRow("month", month));
+          months.none = monthRow("none");
+        }
+      }
       open = 0;
       usable = 0;
       deals.forEach(function (deal) {
@@ -325,6 +590,58 @@
           else holder.weighted += (value * stage.rate) / 100;
         });
 
+        if (createdDay !== null) anyCreated = true;
+        if (asOfDay !== null) {
+          var agingStage = agingMap.get(stageName);
+          if (!agingStage) {
+            agingStage = { name: stageName, count: 0, amount: 0, days: 0, average: null, longest: null, over: tally(), noCreated: 0 };
+            agingMap.set(stageName, agingStage);
+            aging.stages.push(agingStage);
+          }
+          if (createdDay === null) {
+            add(aging.noCreated, value);
+            agingStage.noCreated++;
+          } else if (createdDay > asOfDay) add(aging.future, value);
+          else {
+            var daysOpen = asOfDay - createdDay;
+            var isOver = agingLimit !== null && daysOpen > agingLimit;
+            add(aging.dated, value);
+            add(agingStage, value);
+            aging.days += daysOpen;
+            agingStage.days += daysOpen;
+            aging.longest = aging.longest === null ? daysOpen : Math.max(aging.longest, daysOpen);
+            agingStage.longest = agingStage.longest === null ? daysOpen : Math.max(agingStage.longest, daysOpen);
+            if (isOver) {
+              add(aging.over, value);
+              add(agingStage.over, value);
+            }
+            aged.push({
+              row: typeof deal.row === "number" ? deal.row : null,
+              id: typeof deal.id === "string" ? deal.id : "",
+              stage: stageName,
+              owner: ownerName,
+              amount: amount,
+              createdDay: createdDay,
+              days: daysOpen,
+              over: isOver,
+            });
+          }
+        }
+
+        if (!late && months && !months.tooMany) {
+          var monthHolder =
+            closeDay === null ? months.none : closeDay < asOfDay ? months.passed : months.byMonth[monthOf(closeDay) - monthOf(asOfDay)];
+          // A deal that is not late has a close date on or before the day
+          // the period ends, so there is always a row for it.
+          if (monthHolder) {
+            monthHolder.count++;
+            monthHolder.amount += value;
+            monthHolder.usableAmount += value;
+            if (stage.rate === null) monthHolder.weightedKnown = false;
+            else monthHolder.weighted += (value * stage.rate) / 100;
+          }
+        }
+
         if (!late) {
           usable += value;
           stage.usableCount++;
@@ -345,6 +662,50 @@
           } else add(next.beyond, value);
         }
       });
+      if (asOfDay !== null && (loaded.hasCreated === true || anyCreated)) {
+        aging.average = aging.dated.count > 0 ? aging.days / aging.dated.count : null;
+        aging.stages.forEach(function (entry) {
+          entry.average = entry.count > 0 ? entry.days / entry.count : null;
+        });
+        // Longest open first, and by the row in the file after that.
+        aged.sort(function (a, b) {
+          return b.days - a.days || (a.row === null ? 0 : a.row) - (b.row === null ? 0 : b.row);
+        });
+        aging.items = aged.slice(0, MAX_AGED);
+        aging.more = aged.length - aging.items.length;
+        result.aging = aging;
+      }
+
+      if (months && (loaded.hasClose === true || months.tooMany || months.rows.some(function (row) { return row.kind !== "none" && row.count > 0; }))) {
+        if (!months.tooMany) {
+          // A month has a figure only when one is typed for it, as a group has.
+          var monthTyped = 0;
+          var monthTotal = 0;
+          months.rows.forEach(function (row) {
+            var typedMonth = row.kind === "month" ? lookup(loaded.monthTargets, row.key) : null;
+            if (typedMonth !== null) {
+              monthTyped++;
+              monthTotal += typedMonth;
+            }
+            settle(row, typedMonth, typedMonth !== null);
+            delete row.amount;
+            delete row.targetIsOwn;
+          });
+          if (remaining !== null)
+            months.split = {
+              typedCount: monthTyped,
+              typedTotal: monthTotal,
+              restCount: months.byMonth.length - monthTyped,
+              rest: Math.max(0, remaining - monthTotal),
+              over: Math.max(0, monthTotal - remaining),
+            };
+          delete months.passed;
+          delete months.none;
+          delete months.byMonth;
+        }
+        result.months = months;
+      }
+
       if (next) {
         next.stages.forEach(function (nextStage) {
           if (nextStage.rate === null) {
@@ -520,6 +881,51 @@
       result.slip = after;
     }
 
+    // What changed since an earlier file of the same deals. Both files are
+    // measured with the same inputs, so the change is what the deals did.
+    // Closed won may differ, when the person knows what it was on that day.
+    if (deals && loaded.earlier && Array.isArray(loaded.earlier.deals)) {
+      var earlierClosed = clean(loaded.earlier.closed, MAX_MONEY);
+      var then = calculate(
+        {
+          target: target,
+          closed: earlierClosed === null ? closed : earlierClosed,
+          winRate: winRate,
+          cycleDays: cycleDays,
+          daysLeft: daysLeft,
+          avgDeal: avgDeal,
+          asOfDay: asOfDay,
+        },
+        { deals: loaded.earlier.deals, stageRates: loaded.stageRates, hasClose: loaded.hasClose }
+      );
+      var changes = compare(deals, loaded.earlier.deals, {
+        stageRates: loaded.stageRates,
+        nowClosed: loaded.nowClosed,
+        hasStage: loaded.earlier.hasStage,
+        hasClose: loaded.earlier.hasClose,
+      });
+      var side = function (from) {
+        return {
+          count: from.dealCount,
+          open: from.open,
+          late: from.late.total.amount,
+          usable: from.usable,
+          weighted: from.weighted,
+          remaining: from.remaining,
+          coverage: from.usableCoverage,
+        };
+      };
+      changes.earlier = side(then);
+      changes.now = side({ dealCount: result.dealCount, open: open, late: result.late, usable: usable, weighted: weighted, remaining: remaining, usableCoverage: result.usableCoverage });
+      changes.closedIsOwn = earlierClosed !== null;
+      changes.earlierClosed = earlierClosed;
+      // Stage moves have a direction only where a win rate is typed.
+      changes.ratesTyped = typedStage;
+      // The header of the deal ID column, kept only to name it in the notes.
+      changes.idLabel = typeof loaded.earlier.idLabel === "string" && loaded.earlier.idLabel !== "" ? loaded.earlier.idLabel : "Deal ID";
+      result.compare = changes;
+    }
+
     // The last day a deal can be created and still close in the period.
     result.createByDay = periodEndDay !== null && cycleDays !== null ? periodEndDay - cycleDays : null;
     result.createByPassed = result.createByDay !== null && result.createByDay < asOfDay;
@@ -532,6 +938,9 @@
     MAX_DAYS: MAX_DAYS,
     MAX_OWNERS: MAX_OWNERS,
     MAX_FLAGGED: MAX_FLAGGED,
+    MAX_AGED: MAX_AGED,
+    MAX_MONTHS: MAX_MONTHS,
+    MAX_CHANGES: MAX_CHANGES,
     OTHER_OWNERS: OTHER_OWNERS,
     MAX_GROUPS: MAX_GROUPS,
     OTHER_GROUPS: OTHER_GROUPS,
@@ -539,6 +948,7 @@
     // The one win rate at which the "3x" rule of thumb is right.
     THREE_X_WIN_RATE: 100 / 3,
     clean: clean,
+    compare: compare,
     calculate: calculate,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
