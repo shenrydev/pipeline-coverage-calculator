@@ -249,8 +249,13 @@ The $620,000 still to close is split evenly between the 4 owners in the file. Ty
 | Jordan | 10 | $288,000 | $76,350 | $155,000 (even share) | 1.9x | $78,650 |
 `;
 
+// The sections added after this summary was pinned come after it, so the
+// text an earlier version wrote is still there word for word, at the start.
+const NEWER = "\n### Usable pipeline by close month\n";
+
 test("the Markdown summary for the example, word for word", () => {
-  assert.equal(R.buildSummary(exampleResult(), "USD", F), EXAMPLE_SUMMARY);
+  const text = R.buildSummary(exampleResult(), "USD", F);
+  assert.equal(text.slice(0, text.indexOf(NEWER)), EXAMPLE_SUMMARY);
 });
 
 test("the Markdown summary for quick numbers has no deal sections", () => {
@@ -318,7 +323,8 @@ test("the CSV rows for the example", () => {
   const rows = R.buildCsvRows(exampleResult(), "USD", F);
   assert.deepEqual(rows[0], R.CSV_HEADERS);
   rows.forEach((row) => assert.equal(row.length, R.CSV_HEADERS.length));
-  assert.equal(rows.length, 1 + 7 + 15 + 6 + 6 + 5 + 5 + 4);
+  // The rows an earlier version wrote come first, and the newer ones after.
+  assert.equal(rows.findIndex((row) => row[0] === "Close month"), 1 + 7 + 15 + 6 + 6 + 5 + 5 + 4);
   const find = (section, item) => rows.find((row) => row[0] === section && row[1] === item);
   assert.equal(find("Summary", "Verdict")[2], "Short by $221,950. You need 26 more deals created by Feb 19, 2027.");
   assert.equal(find("Summary", "Currency")[2], "USD");
@@ -698,7 +704,7 @@ You typed $620,000 for 3 groups. That adds up to the $620,000 still to close. Th
 
 test("the group table for the example is in the Markdown summary, word for word, after the owners", () => {
   const text = R.buildSummary(groupResult(), "USD", F);
-  assert.ok(text.endsWith("\n" + EXAMPLE_GROUPS), text.slice(-900));
+  assert.ok(text.includes("\n" + EXAMPLE_GROUPS + NEWER), text.slice(-900));
   assert.ok(text.indexOf("### By owner") < text.indexOf("### By Segment"));
 });
 
@@ -891,4 +897,241 @@ test("the worked backwards figures are in the CSV as plain numbers, one section 
   const zero = R.buildCsvRows(quick({ winRate: 0 }), "USD", F).filter((row) => /^Coverage needed/.test(row[0]));
   assert.equal(zero[2][2], "No amount is enough at a 0% win rate");
   assert.equal(R.buildCsvRows(quick({ target: null }), "USD", F).filter((row) => /^Coverage needed/.test(row[0])).length, 0);
+});
+
+// The three newer views: by close month, deal aging, and an earlier file.
+const idColumns = D.guessColumns(table.headers);
+const readNow = D.read(table, idColumns);
+const earlierTable = Csv.parse(Sample.CSV_EARLIER);
+const readEarlier = D.read(earlierTable, D.sameColumns(table.headers, idColumns, earlierTable.headers).mapping, { dateOrder: "mdy" });
+const fullResult = (extra, inputs) =>
+  C.calculate(
+    Object.assign({ target: e.target, closed: e.closed, winRate: e.winRate, cycleDays: e.cycleDays, daysLeft: e.daysLeft, avgDeal: e.avgDeal, asOfDay: D.parseDate(e.asOf, false) }, inputs),
+    Object.assign(
+      {
+        deals: readNow.deals, stageRates: new Map(e.stageRates), ownerTargets: new Map(), hasOwner: true, hasClose: true, hasCreated: true,
+        monthTargets: new Map(e.monthTargets), nowClosed: readNow.closed,
+        earlier: { deals: readEarlier.deals, closed: e.earlierClosed, hasStage: true, hasClose: true, idLabel: "Deal" },
+      },
+      extra
+    )
+  );
+const section = (text, title) => {
+  const from = text.indexOf("### " + title);
+  const to = text.indexOf("\n### ", from + 4);
+  return text.slice(from, to === -1 ? text.length : to);
+};
+
+test("the by month table for the example, word for word", () => {
+  const r = fullResult();
+  assert.equal(
+    R.monthNote(r, "USD", F),
+    "Usable pipeline by the month of the close date, from Feb 15, 2027 to Mar 31, 2027. A month the period starts or ends inside is counted in part, and its row says which days. You typed $620,000 for 2 months. That adds up to the $620,000 still to close."
+  );
+  assert.deepEqual(R.monthRows(r, "USD", F), [
+    ["Close date has passed", "3", "$69,000", "$15,350", "", "", ""],
+    ["Feb 2027 (Feb 15 to Feb 28)", "3", "$113,000", "$79,100", "$150,000", "0.8x", "$70,900"],
+    ["Mar 2027", "27", "$1,031,000", "$295,850", "$470,000", "2.2x", "$174,150"],
+    ["No close date", "1", "$31,000", "$7,750", "", "", ""],
+  ]);
+  assert.match(section(R.buildSummary(r, "USD", F), "Usable pipeline by close month"), /\| Mar 2027 \| 27 \| \$1,031,000 \| \$295,850 \| \$470,000 \| 2\.2x \| \$174,150 \|/);
+});
+
+test("the by month note says what is typed, what is left and what is over, and never splits a target", () => {
+  const note = (targets, inputs) => R.monthNote(fullResult({ monthTargets: new Map(targets) }, inputs), "USD", F);
+  assert.match(note([]), /The \$620,000 still to close is not split between the months, because nothing in the file says how your target divides\. Type what a month still has to close/);
+  assert.match(note([["2027-02", 100000]]), /You typed \$100,000 for 1 month\. That leaves \$520,000 of the \$620,000 still to close with no month\. The 1 month with no figure shows no coverage and no gap, because a target is never split between months\./);
+  assert.match(note([["2027-02", 700000]]), /That is \$80,000 more than the \$620,000 still to close\. Check the figures\./);
+  assert.match(note([], { target: null }), /which days\. Type what a month still has to close/);
+  assert.equal(note([], { daysLeft: null }), "Type the days left in the period to see usable pipeline by close month.");
+  assert.equal(note([], { daysLeft: 3000 }), "The period runs over more than 24 months, so the by month table is not shown.");
+  assert.equal(R.monthNote(fullResult({ hasClose: false, deals: readNow.deals.map((deal) => Object.assign({}, deal, { closeDay: null })) }), "USD", F), "Pick a close date column to see usable pipeline by close month.");
+  assert.equal(R.monthNote(quick(), "USD", F), "");
+  assert.deepEqual(R.monthRows(quick(), "USD", F), []);
+});
+
+test("a month's name says which days of it are in the period", () => {
+  const label = (row) => R.monthLabel(row, F);
+  assert.equal(label({ kind: "month", year: 2027, month: 3, whole: true }), "Mar 2027");
+  assert.equal(label({ kind: "month", year: 2027, month: 12, whole: false, fromDay: F.dayNumber(2027, 12, 20), toDay: F.dayNumber(2027, 12, 31) }), "Dec 2027 (Dec 20 to Dec 31)");
+  assert.equal(label({ kind: "passed" }), "Close date has passed");
+  assert.equal(label({ kind: "none" }), "No close date");
+});
+
+test("the aging note for the example, and for each thing it can say", () => {
+  assert.equal(
+    R.agingNote(fullResult(), "USD", F),
+    "Days open is the as of date, Feb 15, 2027, less the created date. The 40 deals with a created date have been open 52 days on average, and 112 days at most. 21 deals worth $890,000 have been open longer than 40 days, your average sales cycle. The tables call that open too long. That number is yours. No other threshold is used."
+  );
+  assert.match(R.agingNote(fullResult({}, { agingDays: 100 }), "USD", F), /4 deals worth \$159,000 have been open longer than 100 days, the number of days you typed\./);
+  assert.match(R.agingNote(fullResult({}, { agingDays: 500 }), "USD", F), /None has been open longer than 500 days, the number of days you typed\./);
+  assert.match(R.agingNote(fullResult({}, { cycleDays: null }), "USD", F), /Type an average sales cycle, or a number of days for this table, to count the deals open longer than that\.$/);
+  const mixed = readNow.deals.map((deal, index) => Object.assign({}, deal, { createdDay: index === 0 ? null : index === 1 ? deal.createdDay + 400 : deal.createdDay }));
+  const text = R.agingNote(fullResult({ deals: mixed }), "USD", F);
+  assert.match(text, /The 38 deals with a created date have/);
+  assert.match(text, /1 deal worth \$18,000 has no created date and is left out\. 1 deal worth \$42,000 has a created date after the as of date and is left out\.$/);
+  assert.equal(R.agingNote(fullResult({ hasCreated: false, deals: readNow.deals.map((deal) => Object.assign({}, deal, { createdDay: null })) }), "USD", F), "Pick a created date column to see how long each deal has been open.");
+  assert.equal(R.agingNote(quick(), "USD", F), "");
+  // No built-in threshold: the words never call a deal stale or name a number of days of their own.
+  assert.doesNotMatch(require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "report.js"), "utf8"), /stale|\b(30|60|90|120|180) days/i);
+});
+
+test("the aging tables for the example", () => {
+  const r = fullResult();
+  assert.deepEqual(R.agingStageRows(r, "USD", F), [
+    ["Discovery", "9", "12", "21", "0", "$0"],
+    ["Qualified", "10", "37", "84", "3", "$102,000"],
+    ["Proposal", "10", "58", "87", "7", "$325,000"],
+    ["Negotiation", "7", "82", "98", "7", "$304,000"],
+    ["Contract sent", "4", "107", "112", "4", "$159,000"],
+  ]);
+  const deals = R.agingDealRows(r, "USD", F);
+  assert.equal(deals.length, 25);
+  assert.deepEqual(deals[0], ["31", "Example deal 30", "Contract sent", "Priya", "$37,000", "Oct 26, 2026", "112", "Yes"]);
+  assert.deepEqual(deals[21], ["15", "Example deal 14", "Qualified", "Jordan", "$40,000", "Jan 6, 2027", "40", "No"]);
+  assert.equal(R.agingMore(r, F), "The 25 deals open longest are listed. 15 more deals are counted above and not listed.");
+  const noLimit = fullResult({}, { cycleDays: null });
+  assert.deepEqual(R.agingStageRows(noLimit, "USD", F)[0], ["Discovery", "9", "12", "21", "", ""]);
+  assert.equal(R.agingDealRows(noLimit, "USD", F)[0][7], "");
+});
+
+test("the comparison with the example's earlier file, word for word", () => {
+  const r = fullResult();
+  assert.equal(R.compareNote(r, "USD", F), "Deals are matched by the column Deal. The earlier file has 37 open deals and the file loaded now has 40. 34 deals are in both. A stage counts as further along when the win rate typed for it is higher.");
+  assert.equal(R.compareTotalsNote(r, "USD", F), "Both files are measured with the numbers typed above: the same period end, cycle length and win rates. The earlier file is set against the gap on its own day, from the $310,000 closed won you typed for it.");
+  assert.deepEqual(R.compareTotalRows(r, "USD", F).map((row) => [row.label, row.earlier, row.now, row.change]), [
+    ["Open deals", "37", "40", "+3"],
+    ["Open pipeline", "$1,345,000", "$1,469,000", "+$124,000"],
+    ["Cannot close in time", "$0", "$225,000", "+$225,000"],
+    ["Usable pipeline", "$1,345,000", "$1,244,000", "-$101,000"],
+    ["Weighted pipeline (by stage)", "$402,950", "$398,050", "-$4,900"],
+    ["Gap to target", "$690,000", "$620,000", "-$70,000"],
+    ["Coverage you have (usable pipeline / gap)", "1.9x", "2.0x", "+0.1x"],
+  ]);
+  assert.deepEqual(R.compareKindRows(r, "USD", F).map((row) => [row.label, row.count, row.text, row.detail]), [
+    ["Added: in the file now, not in the earlier one", 6, "$212,000", ""],
+    ["Removed: in the earlier file, not in the file now", 3, "$85,000", ""],
+    ["Amount went up", 2, "+$12,000", "The total change in amount"],
+    ["Amount went down", 2, "-$15,000", "The total change in amount"],
+    ["Stage moved forward", 5, "$207,000", ""],
+    ["Stage moved back", 2, "$58,000", ""],
+    ["Close date pushed out", 5, "$186,000", "By 17 days on average, and 28 days at most"],
+    ["Close date pulled in", 1, "$36,000", "By 7 days"],
+  ]);
+  assert.deepEqual(R.compareBridgeRows(r, "USD", F).map((row) => [row.label, row.text]), [
+    ["Open pipeline in the earlier file", "$1,345,000"],
+    ["Deals added", "+$212,000"],
+    ["Deals removed", "-$85,000"],
+    ["Amounts that went up", "+$12,000"],
+    ["Amounts that went down", "-$15,000"],
+    ["Open pipeline now", "$1,469,000"],
+  ]);
+  const deals = R.compareDealRows(r, "USD", F);
+  assert.equal(deals.length, 26);
+  assert.deepEqual(deals[0], ["Example deal 22", "$60,000", "Added", "Not in the file", "Discovery"]);
+  assert.deepEqual(deals[6], ["Example deal 41", "$45,000", "Removed", "Negotiation", "Not in the file"]);
+  assert.deepEqual(deals[9], ["Example deal 05", "$64,000", "Amount went up by $6,000", "$58,000", "$64,000"]);
+  assert.deepEqual(deals[18], ["Example deal 23", "$35,000", "Stage moved back", "Proposal", "Qualified"]);
+  assert.deepEqual(deals[22], ["Example deal 27", "$32,000", "Close date pushed out by 28 days", "Mar 18, 2027", "Apr 15, 2027"]);
+  assert.deepEqual(deals[25], ["Example deal 08", "$36,000", "Close date pulled in by 7 days", "Mar 31, 2027", "Mar 24, 2027"]);
+  assert.equal(R.compareMore(r, F), "");
+});
+
+test("the comparison says what it could not do: no rates, no columns, rows not matched, a closed deal, no closed won typed", () => {
+  const noRates = fullResult({ stageRates: new Map() });
+  assert.match(R.compareNote(noRates, "USD", F), /Type a win rate for each stage to see which stage moves are forward and which are back\. A stage counts as further along when its win rate is higher\.$/);
+  assert.deepEqual(R.compareKindRows(noRates, "USD", F).filter((row) => /^Stage/.test(row.label)).map((row) => [row.label, row.count]), [["Stage moved forward", 0], ["Stage moved back", 0], ["Stage changed, direction not known", 7]]);
+  const oneRate = fullResult({ stageRates: new Map([["Proposal", 25], ["Negotiation", 45]]) });
+  assert.match(R.compareNote(oneRate, "USD", F), /5 stage changes have no direction, because one of the two stages has no win rate typed, or both have the same\.$/);
+  const bare = fullResult({ earlier: { deals: readEarlier.deals, closed: null, hasStage: false, hasClose: false, idLabel: "Deal" } });
+  assert.match(R.compareNote(bare, "USD", F), /Stage moves are not shown, because one of the files has no stage column\. Close date moves are not shown, because one of the files has no close date column\.$/);
+  assert.deepEqual(R.compareKindRows(bare, "USD", F).map((row) => row.key), ["added", "removed", "amountUp", "amountDown"]);
+  assert.match(R.compareTotalsNote(bare, "USD", F), /Both use the gap as it is now, because no closed won figure is typed for the earlier file\.$/);
+  assert.deepEqual(R.compareTotalRows(bare, "USD", F)[5].change, "No change");
+
+  const loose = readEarlier.deals.map((deal, index) => Object.assign({}, deal, { id: index === 0 ? "" : index === 1 ? "Example deal 04" : deal.id }));
+  const left = fullResult({ earlier: { deals: loose, closed: null, hasStage: true, hasClose: true, idLabel: "Deal" } });
+  assert.match(R.compareNote(left, "USD", F), /4 rows could not be matched and are left out of the changes: 1 with no ID, and 3 with an ID that a file holds more than once\./);
+  assert.equal(R.compareBridgeRows(left, "USD", F)[5].label, "Rows that could not be matched, net");
+
+  const closed = fullResult({ nowClosed: [{ id: "Example deal 41", stage: "Closed Won" }] });
+  assert.equal(R.compareKindRows(closed, "USD", F)[1].detail, "1 deal is in a closed, won or lost stage in the file loaded now");
+  assert.deepEqual(R.compareDealRows(closed, "USD", F)[6], ["Example deal 41", "$45,000", "Removed", "Negotiation", "In the stage Closed Won, which is not open pipeline"]);
+  for (const fn of ["compareNote", "compareTotalsNote", "compareMore"]) assert.equal(R[fn](exampleResult(), "USD", F), "");
+  for (const fn of ["compareTotalRows", "compareKindRows", "compareBridgeRows", "compareDealRows"]) assert.deepEqual(R[fn](exampleResult(), "USD", F), []);
+});
+
+test("more changes than the cap are counted in words", () => {
+  const now = [];
+  for (let i = 0; i < 30; i++) now.push({ row: i + 2, id: "N" + i, amount: 10, stage: "Proposal", owner: "A", closeDay: null, createdDay: null });
+  const r = fullResult({ deals: now, earlier: { deals: [], closed: null, hasStage: true, hasClose: true } });
+  assert.equal(R.compareMore(r, F), "The largest 25 deals of each kind are listed. 5 more changes are counted above and not listed.");
+  assert.match(R.compareNote(r, "USD", F), /^Deals are matched by the column Deal ID\. The earlier file has 0 open deals and the file loaded now has 30\. 0 deals are in both\./);
+});
+
+test("the three newer views are in the Markdown summary after everything older, and in the CSV after every older row", () => {
+  const r = fullResult();
+  const text = R.buildSummary(r, "USD", F);
+  assert.deepEqual(text.match(/^### .*$/gm).slice(-3), ["### Usable pipeline by close month", "### Deal aging", "### What changed since the earlier file"]);
+  assert.match(section(text, "Deal aging"), /\| 31 \| Example deal 30 \| Contract sent \| Priya \| \$37,000 \| Oct 26, 2026 \| 112 \| Yes \|/);
+  const changed = section(text, "What changed since the earlier file");
+  assert.match(changed, /\| Usable pipeline \| \$1,345,000 \| \$1,244,000 \| -\$101,000 \|/);
+  assert.match(changed, /\| Close date pushed out \| 5 \| \$186,000 \| By 17 days on average, and 28 days at most \|/);
+  assert.match(changed, /\| Example deal 27 \| \$32,000 \| Close date pushed out by 28 days \| Mar 18, 2027 \| Apr 15, 2027 \|/);
+  // Every table row has as many cells as its header.
+  for (const title of ["Usable pipeline by close month", "Deal aging", "What changed since the earlier file"]) {
+    let width = 0;
+    section(text, title).split("\n").forEach((line) => {
+      if (!line.startsWith("| ")) width = 0;
+      else if (width === 0) width = line.split(" | ").length;
+      else assert.equal(line.split(" | ").length, width, line);
+    });
+  }
+  const rows = R.buildCsvRows(r, "USD", F);
+  rows.forEach((row) => assert.equal(row.length, R.CSV_HEADERS.length));
+  const sections = rows.map((row) => row[0]);
+  const older = sections.lastIndexOf("Owner");
+  for (const name of ["Close month split", "Close month", "Deal aging", "Days open by deal, open too long", "Earlier file", "Earlier file and now", "Changes since the earlier file", "Changed deal"]) assert.ok(sections.indexOf(name) > older, name);
+  const find = (name, item) => rows.find((row) => row[0] === name && row[1] === item);
+  assert.deepEqual(find("Close month", "Mar 2027"), ["Close month", "Mar 2027", "2027-03", 27, "", 1031000, "", 295850, 470000, 2.19, 174150]);
+  assert.deepEqual(find("Deal aging", "Open too long").slice(2, 5), ["", 21, 890000]);
+  assert.equal(find("Deal aging", "Counted as open too long after, in days")[2], 40);
+  assert.equal(find("Deal aging", "That number of days is")[2], "The average sales cycle");
+  assert.deepEqual(find("Days open by deal, open too long", "Example deal 30").slice(2, 5), [112, "", 37000]);
+  assert.equal(find("Earlier file and now", "Usable pipeline, change")[2], -101000);
+  assert.deepEqual(find("Changes since the earlier file", "Amount went down").slice(2, 4), [-15000, 2]);
+  assert.equal(find("Changes since the earlier file", "Close date pushed out, average days")[2], 16.8);
+  assert.equal(find("Open pipeline, from the earlier file to now", "Deals removed")[2], -85000);
+  assert.equal(find("Changed deal", "Example deal 08")[2], "Close date pulled in by 7 days. Earlier file: Mar 31, 2027. Now: Mar 24, 2027.");
+});
+
+test("a summary and a CSV made with no earlier file, no created dates and no period end have none of the newer sections", () => {
+  const bare = C.calculate({ target: 1000, winRate: 50 }, { deals: [{ row: 2, amount: 100, stage: "Proposal", owner: "A", closeDay: null, createdDay: null }], hasOwner: false, hasClose: false });
+  assert.doesNotMatch(R.buildSummary(bare, "USD", F), /by close month|Deal aging|earlier file/);
+  assert.equal(R.buildCsvRows(bare, "USD", F).filter((row) => /Close month|aging|Earlier|Changed/.test(row[0])).length, 0);
+  assert.doesNotMatch(R.buildSummary(quick(), "USD", F), /by close month|Deal aging|earlier file/);
+});
+
+test("hostile deal IDs, stages and a hostile ID header are escaped in Markdown and made safe in the CSV", () => {
+  const bad = '=HYPERLINK("http://bad.example")<img onerror=a()>[x](y)|a@b.example';
+  const now = [
+    { row: 2, id: bad, amount: 100, stage: "@SUM(1)", owner: "+1", closeDay: AS_OF + 30, createdDay: AS_OF - 90 },
+    { row: 3, id: "-2+3", amount: 50, stage: bad, owner: "A", closeDay: AS_OF + 5, createdDay: AS_OF - 5 },
+  ];
+  const earlier = [
+    { row: 2, id: bad, amount: 80, stage: bad, owner: "A", closeDay: AS_OF + 10, createdDay: null },
+    { row: 3, id: "@gone", amount: 5, stage: "x\ny", owner: "A", closeDay: null, createdDay: null },
+  ];
+  const r = fullResult({ deals: now, stageRates: new Map(), earlier: { deals: earlier, closed: null, hasStage: true, hasClose: true, idLabel: "<b>ID</b>|# @all" }, nowClosed: [{ id: "@gone", stage: "<script>won</script>" }] });
+  const text = R.buildSummary(r, "USD", F);
+  assert.doesNotMatch(text, /<img|<b>|<script|[^\\]\]\(y\)|a@b\.example|http:\/\/bad/);
+  assert.match(text, /Deals are matched by the column &lt;b&gt;ID&lt;\/b&gt;\\\|\\# @<!-- -->all\./);
+  assert.match(text, /\| @<!-- -->gone \| \$5 \| Removed \| x y \| In the stage &lt;script&gt;won&lt;\/script&gt;, which is not open pipeline \|/);
+  text.split("\n").filter((line) => line.startsWith("| ")).forEach((line) => assert.doesNotMatch(line.replace(/\\\|/g, ""), /\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|/, line));
+  const lines = Csv.serialize(R.buildCsvRows(r, "USD", F)).split("\r\n");
+  lines.forEach((line) => assert.doesNotMatch(line, /(^|,)"?[=+@\-](?!\d+(\.\d+)?(,|$))/, line));
+  assert.equal(lines.filter((line) => line.startsWith('Changed deal,"\'=HYPERLINK(')).length, 3);
+  assert.equal(lines.filter((line) => line.startsWith("Changed deal,'@gone,")).length, 1);
+  assert.equal(lines.filter((line) => line.startsWith('"Days open by deal, open too long","\'=HYPERLINK(')).length, 1);
+  assert.equal(lines.filter((line) => line.startsWith("Days open by deal,'-2+3,5,")).length, 1);
 });

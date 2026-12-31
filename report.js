@@ -572,6 +572,370 @@
     return rows;
   }
 
+  // "Feb 15" for a day number: the date with its year left off.
+  function shortDate(day, F) {
+    return F.date(day).split(",")[0];
+  }
+
+  // A change in an amount, with its sign: "+$6,000", "-$9,000" or "No change".
+  function signedMoney(value, currency, F) {
+    if (value === null) return NEEDS_MORE;
+    var whole = Math.round(value);
+    return whole === 0 ? "No change" : (whole > 0 ? "+" : "") + F.money(whole, currency);
+  }
+
+  // The name of one row of the by month table.
+  function monthLabel(row, F) {
+    if (row.kind === "passed") return "Close date has passed";
+    if (row.kind === "none") return "No close date";
+    var name = F.MONTHS[row.month - 1] + " " + row.year;
+    return row.whole ? name : name + " (" + shortDate(row.fromDay, F) + " to " + shortDate(row.toDay, F) + ")";
+  }
+
+  // What the by month table shows, and how the figures typed for the months
+  // compare with the gap.
+  function monthNote(result, currency, F) {
+    if (result.mode !== "deals") return "";
+    var months = result.months;
+    if (!months)
+      return result.periodEndDay === null
+        ? "Type the days left in the period to see usable pipeline by close month."
+        : "Pick a close date column to see usable pipeline by close month.";
+    if (months.tooMany) return "The period runs over more than 24 months, so the by month table is not shown.";
+    var money = function (value) {
+      return F.money(value, currency);
+    };
+    var ask = "Type what a month still has to close to see its coverage and expected gap.";
+    var start =
+      "Usable pipeline by the month of the close date, from " + F.date(months.fromDay) + " to " + F.date(months.toDay) +
+      ". A month the period starts or ends inside is counted in part, and its row says which days.";
+    var split = months.split;
+    if (!split) return start + " " + ask;
+    var gap = money(result.remaining) + " still to close";
+    if (split.typedCount === 0)
+      return start + " The " + gap + " is not split between the months, because nothing in the file says how your target divides. " + ask;
+    var text = start + " You typed " + money(split.typedTotal) + " for " + F.plural(split.typedCount, "month", "months") + ".";
+    if (split.over > 0) text += " That is " + money(split.over) + " more than the " + gap + ". Check the figures.";
+    else if (split.rest === 0) text += " That adds up to the " + gap + ".";
+    else text += " That leaves " + money(split.rest) + " of the " + gap + " with no month.";
+    if (split.restCount > 0)
+      text +=
+        " The " + F.plural(split.restCount, "month", "months") + " with no figure " + (split.restCount === 1 ? "shows" : "show") +
+        " no coverage and no gap, because a target is never split between months.";
+    return text;
+  }
+
+  // The rows of the by month table, as text: the month, deals, usable
+  // pipeline, weighted pipeline, the figure typed, coverage and expected gap.
+  function monthRows(result, currency, F) {
+    var months = result.months;
+    if (!months || months.tooMany) return [];
+    var money = function (value) {
+      return value === null ? NEEDS_MORE : F.money(value, currency);
+    };
+    return months.rows.map(function (row) {
+      return [
+        monthLabel(row, F),
+        F.count(row.count),
+        money(row.usableAmount),
+        money(row.weighted),
+        row.kind !== "month" ? "" : row.target === null ? "Not typed" : money(row.target),
+        row.coverage === null ? "" : F.ratio(row.coverage),
+        row.target === null ? "" : money(row.gap),
+      ];
+    });
+  }
+
+  // How long the deals have been open, and how many are past the person's
+  // own number of days, in words.
+  function agingNote(result, currency, F) {
+    if (result.mode !== "deals") return "";
+    var aging = result.aging;
+    if (!aging) return "Pick a created date column to see how long each deal has been open.";
+    var money = function (value) {
+      return F.money(value, currency);
+    };
+    var days = function (value) {
+      return F.plural(Math.round(value), "day", "days");
+    };
+    var text = "Days open is the as of date, " + F.date(result.inputs.asOfDay) + ", less the created date.";
+    if (aging.dated.count === 0) text += " No loaded deal has a created date on or before the as of date.";
+    else {
+      text +=
+        " The " + F.plural(aging.dated.count, "deal", "deals") + " with a created date " + (aging.dated.count === 1 ? "has" : "have") +
+        " been open " + days(aging.average) + " on average, and " + days(aging.longest) + " at most.";
+      if (aging.threshold === null)
+        text += " Type an average sales cycle, or a number of days for this table, to count the deals open longer than that.";
+      else {
+        var limit = days(aging.threshold) + ", " + (aging.thresholdIsOwn ? "the number of days you typed" : "your average sales cycle");
+        text +=
+          aging.over.count === 0
+            ? " None has been open longer than " + limit + "."
+            : " " + F.plural(aging.over.count, "deal", "deals") + " worth " + money(aging.over.amount) + " " +
+              (aging.over.count === 1 ? "has" : "have") + " been open longer than " + limit + ". The tables call that open too long.";
+        text += " That number is yours. No other threshold is used.";
+      }
+    }
+    if (aging.noCreated.count > 0)
+      text +=
+        " " + F.plural(aging.noCreated.count, "deal", "deals") + " worth " + money(aging.noCreated.amount) + " " +
+        (aging.noCreated.count === 1 ? "has" : "have") + " no created date and " + (aging.noCreated.count === 1 ? "is" : "are") + " left out.";
+    if (aging.future.count > 0)
+      text +=
+        " " + F.plural(aging.future.count, "deal", "deals") + " worth " + money(aging.future.amount) + " " +
+        (aging.future.count === 1 ? "has" : "have") + " a created date after the as of date and " + (aging.future.count === 1 ? "is" : "are") + " left out.";
+    return text;
+  }
+
+  // Aging by stage, as text: the stage, deals with a created date, average
+  // days open, the longest, and the deals and amount open too long.
+  function agingStageRows(result, currency, F) {
+    var aging = result.aging;
+    if (!aging) return [];
+    return aging.stages.map(function (stage) {
+      var known = aging.threshold !== null && stage.count > 0;
+      return [
+        stage.name,
+        F.count(stage.count),
+        stage.average === null ? "" : F.count(Math.round(stage.average)),
+        stage.longest === null ? "" : F.count(stage.longest),
+        known ? F.count(stage.over.count) : "",
+        known ? F.money(stage.over.amount, currency) : "",
+      ];
+    });
+  }
+
+  // The deals open longest, as text: the row in the file, the deal ID, the
+  // stage, the owner, the amount, the created date, days open, and whether
+  // that is past the person's number of days.
+  function agingDealRows(result, currency, F) {
+    var aging = result.aging;
+    if (!aging) return [];
+    return aging.items.map(function (item) {
+      return [
+        item.row === null ? "" : String(item.row),
+        item.id,
+        item.stage,
+        item.owner,
+        item.amount === null ? "None" : F.money(item.amount, currency),
+        F.date(item.createdDay),
+        F.count(item.days),
+        item.over ? "Yes" : aging.threshold === null ? "" : "No",
+      ];
+    });
+  }
+
+  function agingMore(result, F) {
+    var aging = result.aging;
+    if (!aging || aging.more === 0) return "";
+    return "The " + F.count(aging.items.length) + " deals open longest are listed. " + F.plural(aging.more, "more deal is", "more deals are") + " counted above and not listed.";
+  }
+
+  // The kinds of change between two files, in the order they are shown.
+  var CHANGES = [
+    ["added", "Added", "Added: in the file now, not in the earlier one"],
+    ["removed", "Removed", "Removed: in the earlier file, not in the file now"],
+    ["amountUp", "Amount went up", "Amount went up"],
+    ["amountDown", "Amount went down", "Amount went down"],
+    ["stageForward", "Stage moved forward", "Stage moved forward"],
+    ["stageBack", "Stage moved back", "Stage moved back"],
+    ["stageMoved", "Stage changed", "Stage changed, direction not known"],
+    ["closePushed", "Close date pushed out", "Close date pushed out"],
+    ["closePulled", "Close date pulled in", "Close date pulled in"],
+  ];
+
+  // The kinds of change this comparison can show. Stage moves need a stage
+  // column in both files, and close date moves a close date column. A stage
+  // change with no direction is only listed when there is one.
+  function changeKinds(compare) {
+    return CHANGES.filter(function (entry) {
+      if (/^stage/.test(entry[0]) && !compare.hasStage) return false;
+      if (/^close/.test(entry[0]) && !compare.hasClose) return false;
+      return entry[0] !== "stageMoved" || compare.kinds.stageMoved.count > 0;
+    });
+  }
+
+  // How the two files were matched, and what could not be. `label` is the
+  // header of the deal ID column, already made safe when the words are going
+  // into Markdown.
+  function compareNote(result, currency, F, label) {
+    var compare = result.compare;
+    if (!compare) return "";
+    var name = label === undefined ? compare.idLabel : label;
+    var text =
+      "Deals are matched by the column " + name + ". The earlier file has " + F.plural(compare.earlierCount, "open deal", "open deals") +
+      " and the file loaded now has " + F.count(compare.nowCount) + ". " + F.plural(compare.matched, "deal is", "deals are") + " in both.";
+    if (compare.leftCount > 0) {
+      var blank = compare.left.now.blank.count + compare.left.earlier.blank.count;
+      var twice = compare.left.now.duplicate.count + compare.left.earlier.duplicate.count;
+      var parts = [];
+      if (blank > 0) parts.push(F.count(blank) + " with no ID");
+      if (twice > 0) parts.push(F.count(twice) + " with an ID that a file holds more than once");
+      text += " " + F.plural(compare.leftCount, "row", "rows") + " could not be matched and " + (compare.leftCount === 1 ? "is" : "are") + " left out of the changes: " + parts.join(", and ") + ".";
+    }
+    if (!compare.hasStage) text += " Stage moves are not shown, because one of the files has no stage column.";
+    else if (!compare.ratesTyped) text += " Type a win rate for each stage to see which stage moves are forward and which are back. A stage counts as further along when its win rate is higher.";
+    else {
+      text += " A stage counts as further along when the win rate typed for it is higher.";
+      if (compare.kinds.stageMoved.count > 0)
+        text +=
+          " " + F.plural(compare.kinds.stageMoved.count, "stage change has", "stage changes have") +
+          " no direction, because one of the two stages has no win rate typed, or both have the same.";
+    }
+    if (!compare.hasClose) text += " Close date moves are not shown, because one of the files has no close date column.";
+    return text;
+  }
+
+  // What both files are measured with.
+  function compareTotalsNote(result, currency, F) {
+    var compare = result.compare;
+    if (!compare) return "";
+    return (
+      "Both files are measured with the numbers typed above: the same period end, cycle length and win rates. " +
+      (compare.closedIsOwn
+        ? "The earlier file is set against the gap on its own day, from the " + F.money(compare.earlierClosed, currency) + " closed won you typed for it."
+        : "Both use the gap as it is now, because no closed won figure is typed for the earlier file.")
+    );
+  }
+
+  // The two files side by side: { label, earlier, now, change, values }.
+  // `values` holds the three plain numbers for the CSV download.
+  function compareTotalRows(result, currency, F) {
+    var compare = result.compare;
+    if (!compare) return [];
+    var num = function (value) {
+      return value === null || value === undefined ? "" : Math.round(value * 100) / 100;
+    };
+    var rows = [];
+    function row(label, key, text, change) {
+      var before = compare.earlier[key];
+      var after = compare.now[key];
+      var known = before !== null && after !== null;
+      rows.push({
+        label: label,
+        earlier: before === null ? NEEDS_MORE : text(before),
+        now: after === null ? NEEDS_MORE : text(after),
+        change: known ? change(after - before) : NEEDS_MORE,
+        values: [num(before), num(after), known ? num(after - before) : ""],
+      });
+    }
+    var money = function (value) {
+      return F.money(value, currency);
+    };
+    var moneyChange = function (value) {
+      return signedMoney(value, currency, F);
+    };
+    row("Open deals", "count", F.count, function (value) {
+      return value === 0 ? "No change" : (value > 0 ? "+" : "") + F.count(value);
+    });
+    row("Open pipeline", "open", money, moneyChange);
+    row("Cannot close in time", "late", money, moneyChange);
+    row("Usable pipeline", "usable", money, moneyChange);
+    row("Weighted pipeline (by stage)", "weighted", money, moneyChange);
+    row("Gap to target", "remaining", money, moneyChange);
+    row("Coverage you have (usable pipeline / gap)", "coverage", F.ratio, function (value) {
+      var tenths = Math.round(value * 10) / 10;
+      return tenths === 0 ? "No change" : (tenths > 0 ? "+" : "") + F.ratio(tenths);
+    });
+    return rows;
+  }
+
+  // One row for each kind of change: { key, label, count, amount, text,
+  // detail }. `amount` is the plain number and `text` the same in words.
+  function compareKindRows(result, currency, F) {
+    var compare = result.compare;
+    if (!compare) return [];
+    var days = function (value) {
+      return F.plural(Math.round(value), "day", "days");
+    };
+    return changeKinds(compare).map(function (entry) {
+      var kind = compare.kinds[entry[0]];
+      var text = F.money(kind.amount, currency);
+      var detail = "";
+      if (entry[0] === "amountUp" && kind.count > 0) text = "+" + text;
+      if (entry[0] === "amountDown" && kind.count > 0) text = "-" + text;
+      if (entry[0] === "removed" && kind.nowClosed.count > 0)
+        detail = F.plural(kind.nowClosed.count, "deal is", "deals are") + " in a closed, won or lost stage in the file loaded now";
+      if ((entry[0] === "closePushed" || entry[0] === "closePulled") && kind.count > 0)
+        detail = kind.count === 1 ? "By " + days(kind.longest) : "By " + days(kind.averageDays) + " on average, and " + days(kind.longest) + " at most";
+      if (entry[0] === "amountUp" || entry[0] === "amountDown") detail = kind.count > 0 ? "The total change in amount" : "";
+      return { key: entry[0], label: entry[2], count: kind.count, amount: kind.amount, text: text, detail: detail };
+    });
+  }
+
+  // From the earlier open pipeline to the open pipeline now, one step for
+  // each kind of change: { label, text, value }.
+  function compareBridgeRows(result, currency, F) {
+    var compare = result.compare;
+    if (!compare) return [];
+    var bridge = compare.bridge;
+    var num = function (value) {
+      return Math.round(value * 100) / 100;
+    };
+    var rows = [];
+    function row(label, value, signed) {
+      rows.push({ label: label, text: signed ? signedMoney(value, currency, F) : F.money(value, currency), value: num(value) });
+    }
+    row("Open pipeline in the earlier file", bridge.earlier, false);
+    row("Deals added", bridge.added, true);
+    row("Deals removed", -bridge.removed, true);
+    row("Amounts that went up", bridge.up, true);
+    row("Amounts that went down", -bridge.down, true);
+    if (compare.leftCount > 0) row("Rows that could not be matched, net", bridge.other, true);
+    row("Open pipeline now", bridge.now, false);
+    return rows;
+  }
+
+  // The changed deals, as text: the deal ID, the deal's amount, what
+  // changed, how it stood in the earlier file and how it stands now. Every
+  // kind lists its largest deals first.
+  function compareDealRows(result, currency, F) {
+    var compare = result.compare;
+    if (!compare) return [];
+    var money = function (value) {
+      return F.money(value, currency);
+    };
+    var rows = [];
+    changeKinds(compare).forEach(function (entry) {
+      var key = entry[0];
+      compare.kinds[key].items.forEach(function (item) {
+        var what = entry[1];
+        var before;
+        var after;
+        if (key === "added") {
+          before = "Not in the file";
+          after = item.after;
+        } else if (key === "removed") {
+          before = item.before;
+          after = item.after === null ? "Not in the file" : "In the stage " + item.after + ", which is not open pipeline";
+        } else if (key === "amountUp" || key === "amountDown") {
+          what += " by " + money(item.amount);
+          before = money(item.before);
+          after = money(item.after);
+        } else if (key === "closePushed" || key === "closePulled") {
+          what += " by " + F.plural(item.days, "day", "days");
+          before = F.date(item.before);
+          after = F.date(item.after);
+        } else {
+          before = item.before;
+          after = item.after;
+        }
+        rows.push([item.id, money(item.value), what, before, after]);
+      });
+    });
+    return rows;
+  }
+
+  function compareMore(result, F) {
+    var compare = result.compare;
+    if (!compare) return "";
+    var more = 0;
+    changeKinds(compare).forEach(function (entry) {
+      more += compare.kinds[entry[0]].more;
+    });
+    return more === 0 ? "" : "The largest 25 deals of each kind are listed. " + F.plural(more, "more change is", "more changes are") + " counted above and not listed.";
+  }
+
   // The Markdown summary.
   function buildSummary(result, currency, F) {
     var money = function (value) {
@@ -672,6 +1036,54 @@
           );
         });
       }
+
+      if (result.months) {
+        lines.push("", "### Usable pipeline by close month", "", monthNote(result, currency, F));
+        if (!result.months.tooMany) {
+          lines.push("", "| Close month | Deals | Usable pipeline | Weighted | Still to close | Coverage | Expected gap |", "| --- | --- | --- | --- | --- | --- | --- |");
+          monthRows(result, currency, F).forEach(function (row) {
+            lines.push("| " + row.map(function (text) { return esc(text); }).join(" | ") + " |");
+          });
+        }
+      }
+
+      if (result.aging) {
+        lines.push("", "### Deal aging", "", agingNote(result, currency, F));
+        if (result.aging.dated.count > 0) {
+          lines.push("", "| Stage | Deals | Average days open | Most days open | Open too long | Amount open too long |", "| --- | --- | --- | --- | --- | --- |");
+          agingStageRows(result, currency, F).forEach(function (row) {
+            lines.push("| " + row.map(function (text) { return esc(text); }).join(" | ") + " |");
+          });
+          lines.push("", "| Row in the file | Deal ID | Stage | Owner | Amount | Created | Days open | Open too long |", "| --- | --- | --- | --- | --- | --- | --- | --- |");
+          agingDealRows(result, currency, F).forEach(function (row) {
+            lines.push("| " + row.map(function (text) { return esc(text); }).join(" | ") + " |");
+          });
+          if (result.aging.more > 0) lines.push("", agingMore(result, F));
+        }
+      }
+
+      if (result.compare) {
+        lines.push("", "### What changed since the earlier file", "", compareNote(result, currency, F, esc(result.compare.idLabel)), "", "| Measure | Earlier file | Now | Change |", "| --- | --- | --- | --- |");
+        compareTotalRows(result, currency, F).forEach(function (row) {
+          lines.push("| " + esc(row.label) + " | " + esc(row.earlier) + " | " + esc(row.now) + " | " + esc(row.change) + " |");
+        });
+        lines.push("", compareTotalsNote(result, currency, F), "", "| What changed | Deals | Amount | Detail |", "| --- | --- | --- | --- |");
+        compareKindRows(result, currency, F).forEach(function (row) {
+          lines.push("| " + esc(row.label) + " | " + F.count(row.count) + " | " + esc(row.text) + " | " + esc(row.detail) + " |");
+        });
+        lines.push("", "| From the earlier file to now | Open pipeline |", "| --- | --- |");
+        compareBridgeRows(result, currency, F).forEach(function (row) {
+          lines.push("| " + esc(row.label) + " | " + esc(row.text) + " |");
+        });
+        var changed = compareDealRows(result, currency, F);
+        if (changed.length > 0) {
+          lines.push("", "| Deal ID | Amount | What changed | Earlier file | Now |", "| --- | --- | --- | --- | --- |");
+          changed.forEach(function (row) {
+            lines.push("| " + row.map(function (text) { return esc(text); }).join(" | ") + " |");
+          });
+          if (compareMore(result, F) !== "") lines.push("", compareMore(result, F));
+        }
+      }
     }
     return lines.join("\n") + "\n";
   }
@@ -754,6 +1166,67 @@
           pad(["Group", group.name, "", group.count, num(group.amount), num(group.usableAmount), "", num(group.weighted), num(group.target), num(group.coverage), num(group.gap)]);
         });
       }
+
+      // Newer sections go after everything a file from an earlier version
+      // holds, so the rows it had stay where they were.
+      if (result.months && !result.months.tooMany) {
+        var monthSplit = result.months.split;
+        if (monthSplit && monthSplit.typedCount > 0) {
+          pad(["Close month split", "Typed month figures, total", num(monthSplit.typedTotal), monthSplit.typedCount]);
+          pad(["Close month split", "Left of the gap, with no month", num(monthSplit.rest), monthSplit.restCount]);
+          pad(["Close month split", "Typed month figures over the gap", num(monthSplit.over)]);
+        }
+        result.months.rows.forEach(function (row) {
+          pad(["Close month", monthLabel(row, F), row.kind === "month" ? row.key : "", row.count, "", num(row.usableAmount), "", num(row.weighted), num(row.target), num(row.coverage), num(row.gap)]);
+        });
+      }
+      if (result.aging) {
+        var aging = result.aging;
+        pad(["Deal aging", "Counted as open too long after, in days", num(aging.threshold)]);
+        pad(["Deal aging", "That number of days is", aging.threshold === null ? "" : aging.thresholdIsOwn ? "Typed for this table" : "The average sales cycle"]);
+        pad(["Deal aging", "Average days open", num(aging.average)]);
+        pad(["Deal aging", "Longest open, in days", num(aging.longest)]);
+        pad(["Deal aging", "Deals with a created date", "", aging.dated.count, num(aging.dated.amount)]);
+        pad(["Deal aging", "Open too long", "", aging.threshold === null ? "" : aging.over.count, aging.threshold === null ? "" : num(aging.over.amount)]);
+        pad(["Deal aging", "No created date, left out", "", aging.noCreated.count, num(aging.noCreated.amount)]);
+        pad(["Deal aging", "Created after the as of date, left out", "", aging.future.count, num(aging.future.amount)]);
+        aging.stages.forEach(function (stage) {
+          pad(["Deal aging by stage, average days open", stage.name, num(stage.average), stage.count, num(stage.amount)]);
+          pad(["Deal aging by stage, longest open in days", stage.name, num(stage.longest)]);
+          if (aging.threshold !== null) pad(["Deal aging by stage, open too long", stage.name, "", stage.over.count, num(stage.over.amount)]);
+        });
+        aging.items.forEach(function (item) {
+          pad(["Days open by deal" + (item.over ? ", open too long" : ""), item.id !== "" ? item.id : "Row " + (item.row === null ? "" : item.row) + " in the file", item.days, "", num(item.amount)]);
+        });
+        if (aging.more > 0) pad(["Days open by deal", "Deals counted and not listed", aging.more]);
+      }
+      if (result.compare) {
+        var compare = result.compare;
+        pad(["Earlier file", "Deals matched by the column", compare.idLabel]);
+        pad(["Earlier file", "Deals in both files", compare.matched]);
+        pad(["Earlier file", "Rows that could not be matched", compare.leftCount]);
+        pad(["Earlier file", "Closed won typed for the earlier file", num(compare.earlierClosed)]);
+        compareTotalRows(result, currency, F).forEach(function (row) {
+          pad(["Earlier file and now", row.label + ", earlier file", row.values[0]]);
+          pad(["Earlier file and now", row.label + ", now", row.values[1]]);
+          pad(["Earlier file and now", row.label + ", change", row.values[2]]);
+        });
+        compareKindRows(result, currency, F).forEach(function (row) {
+          pad(["Changes since the earlier file", row.label, num(row.key === "amountDown" ? -row.amount : row.amount), row.count]);
+          var kind = compare.kinds[row.key];
+          if (row.key === "removed") pad(["Changes since the earlier file", "Removed, and in a closed, won or lost stage now", num(kind.nowClosed.amount), kind.nowClosed.count]);
+          if (row.key === "closePushed" || row.key === "closePulled") {
+            pad(["Changes since the earlier file", row.label + ", average days", num(kind.averageDays)]);
+            pad(["Changes since the earlier file", row.label + ", most days", kind.count > 0 ? kind.longest : ""]);
+          }
+        });
+        compareBridgeRows(result, currency, F).forEach(function (row) {
+          pad(["Open pipeline, from the earlier file to now", row.label, row.value]);
+        });
+        compareDealRows(result, currency, F).forEach(function (row) {
+          pad(["Changed deal", row[0], row[2] + ". Earlier file: " + row[3] + ". Now: " + row[4] + "."]);
+        });
+      }
     }
     return rows;
   }
@@ -784,6 +1257,20 @@
     slipHeading: slipHeading,
     nextNote: nextNote,
     nextRows: nextRows,
+    monthLabel: monthLabel,
+    monthNote: monthNote,
+    monthRows: monthRows,
+    agingNote: agingNote,
+    agingStageRows: agingStageRows,
+    agingDealRows: agingDealRows,
+    agingMore: agingMore,
+    compareNote: compareNote,
+    compareTotalsNote: compareTotalsNote,
+    compareTotalRows: compareTotalRows,
+    compareKindRows: compareKindRows,
+    compareBridgeRows: compareBridgeRows,
+    compareDealRows: compareDealRows,
+    compareMore: compareMore,
     buildSummary: buildSummary,
     buildCsvRows: buildCsvRows,
   };
