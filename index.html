@@ -192,6 +192,11 @@
               <p class="help" id="col-group-help">Any column, such as segment, region or product. A blank cell goes in a group named (unassigned).</p>
             </div>
             <div class="field">
+              <label for="col-id">Deal ID (optional)</label>
+              <select id="col-id" aria-describedby="col-id-help"></select>
+              <p class="help" id="col-id-help">A column that names each deal the same way in every export. It is only used to compare with an earlier file, and to name a deal in the aging list.</p>
+            </div>
+            <div class="field">
               <label for="date-order">Date order</label>
               <select id="date-order">
                 <option value="auto">Work it out from the file</option>
@@ -218,7 +223,50 @@
             </table>
           </div>
           <p class="error" id="stage-rates-error" hidden></p>
+
+          <h3 id="aging-input-title">Deal aging (optional)</h3>
+          <div class="grid">
+            <div class="field">
+              <label for="agingDays">Count a deal as open too long after (days)</label>
+              <input id="agingDays" type="text" inputmode="decimal" maxlength="8" autocomplete="off" spellcheck="false" aria-describedby="agingDays-help agingDays-error" />
+              <p class="help" id="agingDays-help">Leave it empty to use your average sales cycle. Days open are counted from the created date to the as of date.</p>
+              <p class="error" id="agingDays-error" hidden></p>
+            </div>
+          </div>
+
+          <h3 id="earlier-title">Compare with an earlier file (optional)</h3>
+          <p class="help" id="earlier-help">
+            Load an earlier export of the same open deals to see what changed since. Deals are
+            matched by the Deal ID column picked above, and the earlier file needs the same column
+            headers as this one. It is read by this page, in your browser. It is never uploaded,
+            stored or put in a link.
+          </p>
+          <div class="field">
+            <label for="earlier-file">Choose an earlier CSV file of open deals</label>
+            <input id="earlier-file" type="file" accept=".csv,text/csv,text/plain" aria-describedby="earlier-help" />
+          </div>
+          <details>
+            <summary>Or paste the earlier rows</summary>
+            <div class="field">
+              <label for="earlier-paste">Earlier CSV text, with the header row first</label>
+              <textarea id="earlier-paste" rows="5" spellcheck="false" autocomplete="off"></textarea>
+            </div>
+            <div class="actions">
+              <button type="button" id="use-earlier-paste" class="button">Use the pasted earlier rows</button>
+            </div>
+          </details>
+          <div class="grid">
+            <div class="field">
+              <label for="earlierClosed">Closed won on the day of the earlier file</label>
+              <input id="earlierClosed" type="text" inputmode="decimal" maxlength="24" autocomplete="off" spellcheck="false" aria-describedby="earlierClosed-help earlierClosed-error" />
+              <p class="help" id="earlierClosed-help">Optional. It sets the earlier file against the gap on its own day. Left empty, both files use the gap as it is now.</p>
+              <p class="error" id="earlierClosed-error" hidden></p>
+            </div>
+          </div>
+          <p class="error" id="earlier-error" role="alert" hidden></p>
+          <p class="help" id="earlier-status" role="status"></p>
           <div class="actions">
+            <button type="button" id="remove-earlier" class="button">Remove the earlier file</button>
             <button type="button" id="remove-deals" class="button">Remove the deals</button>
           </div>
         </div>
@@ -263,7 +311,8 @@
           <p class="help no-print" id="link-note">
             The link holds the quick numbers only. Deals from a file, stage win rates and owner
             targets are never put in a link. Neither is a push out percent typed for one stage.
-            Group names and group figures stay out of it too.
+            Group names and group figures stay out of it too. An earlier file, the month figures
+            and the aging days are never in it either.
           </p>
           <div id="copy-box" class="copy-box no-print" hidden>
             <label for="copy-text" id="copy-box-label">Copy this text by hand</label>
@@ -452,6 +501,122 @@
                 </table>
               </div>
             </div>
+
+            <h3 id="months-title">Usable pipeline by close month</h3>
+            <p class="help" id="months-note" role="status"></p>
+            <div class="table-wrap" id="months-wrap" tabindex="0" role="region" aria-labelledby="months-title">
+              <table id="month-table" class="wide" aria-labelledby="months-title">
+                <thead>
+                  <tr>
+                    <th scope="col">Close month</th>
+                    <th scope="col">Deals</th>
+                    <th scope="col">Usable pipeline</th>
+                    <th scope="col">Weighted</th>
+                    <th scope="col">Still to close</th>
+                    <th scope="col">Coverage</th>
+                    <th scope="col">Expected gap</th>
+                  </tr>
+                </thead>
+                <tbody id="month-rows"></tbody>
+              </table>
+            </div>
+
+            <h3 id="aging-title">Deal aging</h3>
+            <p class="body" id="aging-note"></p>
+            <div id="aging-wrap">
+              <div class="table-wrap" tabindex="0" role="region" aria-labelledby="aging-title">
+                <table id="aging-stage-table" class="wide" aria-labelledby="aging-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">Stage</th>
+                      <th scope="col">Deals</th>
+                      <th scope="col">Average days open</th>
+                      <th scope="col">Most days open</th>
+                      <th scope="col">Open too long</th>
+                      <th scope="col">Amount open too long</th>
+                    </tr>
+                  </thead>
+                  <tbody id="aging-stage-rows"></tbody>
+                </table>
+              </div>
+              <p class="help" id="aging-list-title">Days open for each deal, longest first.</p>
+              <div class="table-wrap" tabindex="0" role="region" aria-labelledby="aging-list-title">
+                <table id="aging-deal-table" class="wide" aria-labelledby="aging-list-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">Row in the file</th>
+                      <th scope="col">Deal ID</th>
+                      <th scope="col">Stage</th>
+                      <th scope="col">Owner</th>
+                      <th scope="col">Amount</th>
+                      <th scope="col">Created</th>
+                      <th scope="col">Days open</th>
+                      <th scope="col">Open too long</th>
+                    </tr>
+                  </thead>
+                  <tbody id="aging-deal-rows"></tbody>
+                </table>
+              </div>
+              <p class="help" id="aging-more"></p>
+            </div>
+
+            <div id="compare-results" hidden>
+              <h3 id="compare-title">What changed since the earlier file</h3>
+              <p class="body" id="compare-note"></p>
+              <div class="table-wrap" tabindex="0" role="region" aria-labelledby="compare-title">
+                <table id="compare-total-table" class="figures" aria-labelledby="compare-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">Measure</th>
+                      <th scope="col">Earlier file</th>
+                      <th scope="col">Now</th>
+                      <th scope="col">Change</th>
+                    </tr>
+                  </thead>
+                  <tbody id="compare-total-rows"></tbody>
+                </table>
+              </div>
+              <p class="help" id="compare-totals-note"></p>
+              <div class="table-wrap" tabindex="0" role="region" aria-labelledby="compare-title">
+                <table id="compare-kind-table" class="wide" aria-labelledby="compare-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">What changed</th>
+                      <th scope="col">Deals</th>
+                      <th scope="col">Amount</th>
+                      <th scope="col">Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody id="compare-kind-rows"></tbody>
+                </table>
+              </div>
+              <div class="table-wrap" tabindex="0" role="region" aria-labelledby="compare-title">
+                <table id="compare-bridge-table" class="figures" aria-labelledby="compare-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">From the earlier file to now</th>
+                      <th scope="col">Open pipeline</th>
+                    </tr>
+                  </thead>
+                  <tbody id="compare-bridge-rows"></tbody>
+                </table>
+              </div>
+              <div class="table-wrap" id="compare-deal-wrap" tabindex="0" role="region" aria-labelledby="compare-title">
+                <table id="compare-deal-table" class="wide" aria-labelledby="compare-title">
+                  <thead>
+                    <tr>
+                      <th scope="col">Deal ID</th>
+                      <th scope="col">Amount</th>
+                      <th scope="col">What changed</th>
+                      <th scope="col">Earlier file</th>
+                      <th scope="col">Now</th>
+                    </tr>
+                  </thead>
+                  <tbody id="compare-deal-rows"></tbody>
+                </table>
+              </div>
+              <p class="help" id="compare-more"></p>
+            </div>
           </div>
         </div>
       </section>
@@ -474,6 +639,9 @@
           <li><strong>Next period</strong>: it starts the day after this period ends and runs the days in a full period. Its starting pipeline is the loaded deals that cannot close in this period and have a close date inside it. Coverage at the start = starting pipeline / the next period's target. Weighted = the sum of each deal x its stage's win rate.</li>
           <li><strong>Deals to check</strong>: a close date before the as of date, no close date, or no amount. These stay in usable pipeline. A deal with no amount counts as zero.</li>
           <li><strong>By owner</strong>: coverage = the owner's usable pipeline / what the owner still has to close. Expected gap = what the owner still has to close - the owner's weighted pipeline. A figure you type for an owner comes off the gap first, and what is left is split evenly between the other owners. If the typed figures add up to more than the gap, the page says so.</li>
+          <li><strong>By close month</strong>: usable pipeline and weighted pipeline are added up by the month of each deal's close date, from the as of date to the day the period ends. A close date before the as of date goes in a row of its own, and so does a deal with no close date. A target is never split between months. Type what a month still has to close, and then coverage = the month's usable pipeline / that figure, and expected gap = that figure - the month's weighted pipeline.</li>
+          <li><strong>Deal aging</strong>: days open = the as of date - the created date. A deal is counted as open too long when its days open are more than your average sales cycle, or more than the number of days you type for this table. There is no other threshold. The average for a stage is the plain average of its deals' days open.</li>
+          <li><strong>Compared with an earlier file</strong>: a deal is the same deal in both files when the Deal ID column holds the same text. Added = in the file now and not in the earlier one. Removed = the other way round. A close date is pushed out by the new date - the earlier date, in days. A stage move is forward when the win rate you typed for the new stage is higher than the one for the earlier stage, and back when it is lower. Both files are measured with the same period end, cycle length and win rates, so the change in usable pipeline, weighted pipeline and coverage is what the deals did. Open pipeline in the earlier file + added - removed + amounts up - amounts down = open pipeline now.</li>
           <li><strong>By group</strong>: pick any column of the deals file, such as segment, region or product. Each group shows its usable pipeline and its weighted pipeline, worked out the same way as for an owner. A deal with a blank cell goes in the group (unassigned). The gap is not split between groups, because nothing in the file says how your target divides. Type what a group still has to close, and then coverage = the group's usable pipeline / that figure, and expected gap = that figure - the group's weighted pipeline.</li>
         </ul>
       </section>
@@ -490,6 +658,9 @@
           <li>A row in a stage named closed, won or lost is left out. A row with an amount or a date that cannot be read is counted and skipped.</li>
           <li>The by owner table only knows owners who have an open deal in the file, and it does not know what each owner has already closed.</li>
           <li>A group has no coverage and no gap until you type what it still has to close. The tool does not guess how a target divides by segment or region. Past 50 groups, the smallest are added together in one row.</li>
+          <li>The by close month table uses the push out percent nowhere, and it does not know what each month has already closed. A period that runs over more than 24 months shows no table.</li>
+          <li>Days open say how long a deal has existed, not whether anyone is working it. A deal with no created date, or one created after the as of date, is left out of aging. Each deal's days open are listed for the 25 open longest, and the rest are counted.</li>
+          <li>Two files are only compared when a Deal ID column is picked and the earlier file has the same headers. A deal that was won, lost or deleted since shows as removed, because a file of open deals cannot say which. A row with no ID, or with an ID that a file holds more than once, is left out of the changes. A stage move has no direction until both stages have a different win rate typed. The 25 largest deals of each kind of change are listed.</li>
           <li>Nothing is saved. Close or reload the page and the numbers and deals are gone, unless you copied a link or downloaded a file.</li>
         </ul>
       </section>

@@ -41,6 +41,14 @@
     stageCells: [],
     ownerCells: [],
     groupCells: [],
+    // What was typed for each month of the period, by a key such as 2027-03.
+    monthTargets: new Map(),
+    monthCells: [],
+    monthKeys: "",
+    // An earlier file of the same deals, to compare with. It lives only in
+    // this page too.
+    earlierTable: null,
+    earlier: null,
   };
   var lastResult = null;
 
@@ -114,6 +122,8 @@
     NUMBER_FIELDS.forEach(function (field) {
       inputs[field[0]] = readNumber(field[0], field[1]);
     });
+    // Typed beside the deals, and never part of a link.
+    inputs.agingDays = readNumber("agingDays", Calc.MAX_DAYS);
     return inputs;
   }
 
@@ -149,6 +159,18 @@
       groupTargets: typedNumbers(state.groupTargets, Calc.MAX_MONEY).numbers,
       hasGroup: state.read.has.group,
       groupLabel: groupLabel(),
+      hasCreated: state.read.has.created,
+      monthTargets: typedNumbers(state.monthTargets, Calc.MAX_MONEY).numbers,
+      nowClosed: state.read.closed,
+      earlier: state.earlier
+        ? {
+            deals: state.earlier.deals,
+            closed: readNumber("earlierClosed", Calc.MAX_MONEY),
+            hasStage: state.read.has.stage && state.earlier.has.stage,
+            hasClose: state.read.has.close && state.earlier.has.close,
+            idLabel: headerOf("id", "Deal ID"),
+          }
+        : null,
     };
   }
 
@@ -212,11 +234,16 @@
     });
   }
 
-  // The name of the column picked to group by, as the header row has it.
-  function groupLabel() {
-    var at = Number(byId("col-group").value);
+  // The name of the column picked for a field, as the header row has it.
+  function headerOf(field, fallback) {
+    var at = Number(byId("col-" + field).value);
     var headers = state.table ? state.table.headers : [];
-    return Deals.cleanName(at >= 0 ? headers[at] : "", "Group");
+    return Deals.cleanName(at >= 0 ? headers[at] : "", fallback);
+  }
+
+  // The name of the column picked to group by.
+  function groupLabel() {
+    return headerOf("group", "Group");
   }
 
   // One row for each group, with a field for what the group still has to
@@ -256,6 +283,84 @@
       cells.coverage.textContent = group.coverage === null ? "" : F.ratio(group.coverage);
       cells.gap.textContent = group.target === null ? "" : money(group.gap);
     });
+  }
+
+  // One row for each month of the period, with a field for what the month
+  // still has to close. Built again when the months change, and not while
+  // typing in it. The key of a month is made from numbers, never from a file.
+  function buildMonthInputs(result) {
+    var body = byId("month-rows");
+    empty(body);
+    state.monthCells = result.months.rows.map(function (month, index) {
+      var row = make("tr");
+      var label = Report.monthLabel(month, F);
+      cell(row, label, true);
+      var cells = { count: cell(row, ""), usable: cell(row, ""), weighted: cell(row, ""), input: null };
+      if (month.kind !== "month") cell(row, "");
+      else {
+        var field = tableInput("month-target-" + index, "Amount still to close in " + label, state.monthTargets, month.key);
+        row.appendChild(field.cell);
+        cells.input = field.input;
+      }
+      cells.coverage = cell(row, "");
+      cells.gap = cell(row, "");
+      body.appendChild(row);
+      return cells;
+    });
+  }
+
+  function renderMonths(result, code) {
+    byId("months-note").textContent = Report.monthNote(result, code, F);
+    var on = Boolean(result.months) && !result.months.tooMany;
+    byId("months-wrap").hidden = !on;
+    if (!on) return;
+    var keys = result.months.rows.map(function (month) {
+      return Report.monthLabel(month, F);
+    }).join("|");
+    if (state.monthKeys !== keys) {
+      state.monthKeys = keys;
+      buildMonthInputs(result);
+    }
+    Report.monthRows(result, code, F).forEach(function (texts, index) {
+      var cells = state.monthCells[index];
+      cells.count.textContent = texts[1];
+      cells.usable.textContent = texts[2];
+      cells.weighted.textContent = texts[3];
+      cells.coverage.textContent = texts[5];
+      cells.gap.textContent = texts[6];
+    });
+  }
+
+  // Days open for the deals, by stage and deal by deal.
+  function renderAging(result, code) {
+    byId("aging-note").textContent = Report.agingNote(result, code, F);
+    var on = Boolean(result.aging) && result.aging.dated.count > 0;
+    byId("aging-wrap").hidden = !on;
+    if (!on) return;
+    fillRows("aging-stage-rows", Report.agingStageRows(result, code, F));
+    fillRows("aging-deal-rows", Report.agingDealRows(result, code, F));
+    byId("aging-more").textContent = Report.agingMore(result, F);
+  }
+
+  // What changed since the earlier file. Hidden until one is loaded.
+  function renderCompare(result, code) {
+    byId("compare-results").hidden = !result.compare;
+    if (!result.compare) return;
+    byId("compare-note").textContent = Report.compareNote(result, code, F);
+    byId("compare-totals-note").textContent = Report.compareTotalsNote(result, code, F);
+    fillRows("compare-total-rows", Report.compareTotalRows(result, code, F).map(function (row) {
+      return [row.label, row.earlier, row.now, row.change];
+    }));
+    fillRows("compare-kind-rows", Report.compareKindRows(result, code, F).map(function (row) {
+      return [row.label, F.count(row.count), row.text, row.detail];
+    }));
+    fillRows("compare-bridge-rows", Report.compareBridgeRows(result, code, F).map(function (row) {
+      return [row.label, row.text];
+    }));
+    var changed = Report.compareDealRows(result, code, F);
+    byId("compare-deal-wrap").hidden = changed.length === 0;
+    fillRows("compare-deal-rows", changed);
+    byId("compare-more").textContent = Report.compareMore(result, F);
   }
 
   // The table of stage inputs sits with the deals, above the results. It is
@@ -349,6 +454,9 @@
       cells.gap.textContent = money(owner.gap);
     });
     renderGroups(result);
+    renderMonths(result, currency());
+    renderAging(result, currency());
+    renderCompare(result, currency());
   }
 
   // Replaces the rows of a table body. Each row is a list of plain text
@@ -500,6 +608,7 @@
       read = { ok: false, message: "No open deals could be read from that. Check the columns picked below." };
     if (!read.ok) {
       state.read = null;
+      state.earlier = null;
       showError("deals-error", read.message);
       byId("deals-status").textContent = "";
       byId("open").readOnly = false;
@@ -528,7 +637,54 @@
     byId("open").value = String(Math.round(total * 100) / 100);
     byId("open").readOnly = true;
     byId("open-help").textContent = "The total of the deals loaded below. Remove the deals to type a figure.";
+    analyseEarlier();
     render();
+  }
+
+  // Reads the earlier file with the columns that carry the same headers as
+  // the ones picked above, and the same date order. It cannot be compared
+  // until a deal ID column is picked.
+  function analyseEarlier() {
+    state.earlier = null;
+    showError("earlier-error", "");
+    byId("earlier-status").textContent = "";
+    if (!state.earlierTable || !state.read) return;
+    if (!state.read.has.id) {
+      showError("earlier-error", "Pick the Deal ID column above. The deals in the two files are matched by it.");
+      return;
+    }
+    var same = Deals.sameColumns(state.table.headers, pickedColumns(), state.earlierTable.headers);
+    var missing = same.missing.map(function (id) {
+      return headerOf(id, id);
+    });
+    if (same.mapping.id === -1 || same.mapping.amount === -1) {
+      showError("earlier-error", "The earlier file needs the same headers as the file loaded now. It has no column named " + missing.join(", or ") + ".");
+      return;
+    }
+    var read = Deals.read(state.earlierTable, same.mapping, { dateOrder: state.read.dayFirst ? "dmy" : "mdy" });
+    if (read.ok && read.deals.length === 0) read = { ok: false, message: "No open deals could be read from the earlier file." };
+    if (!read.ok) {
+      showError("earlier-error", read.message);
+      return;
+    }
+    state.earlier = read;
+    var status = "Read " + F.plural(read.deals.length, "open deal", "open deals") + " from " + F.plural(read.rows, "row", "rows") + " of the earlier file.";
+    if (read.skipped > 0) status += " Skipped " + F.plural(read.skipped, "row", "rows") + " that could not be read. A skipped deal can show as added or removed.";
+    if (read.closedLeftOut > 0) status += " Left out " + F.plural(read.closedLeftOut, "row", "rows") + " in a closed, won or lost stage.";
+    if (state.earlierTable.truncated) status += " Only the first " + F.count(Deals.MAX_ROWS) + " rows were read.";
+    if (missing.length > 0) status += " It has no column named " + missing.join(", or ") + ", so nothing is compared by that.";
+    if (state.isExample) status += " The earlier file is made up too.";
+    byId("earlier-status").textContent = status;
+  }
+
+  function removeEarlier() {
+    state.earlierTable = null;
+    state.earlier = null;
+    byId("earlier-paste").value = "";
+    byId("earlierClosed").value = "";
+    byId("earlier-status").textContent = "";
+    showError("earlier-error", "");
+    showError("earlierClosed-error", "");
   }
 
   function removeDeals() {
@@ -542,6 +698,13 @@
     state.stageCells = [];
     state.ownerCells = [];
     state.groupCells = [];
+    state.monthTargets = new Map();
+    state.monthCells = [];
+    state.monthKeys = "";
+    empty(byId("month-rows"));
+    removeEarlier();
+    byId("agingDays").value = "";
+    showError("agingDays-error", "");
     byId("deals-loaded").hidden = true;
     byId("deals-status").textContent = "";
     byId("deals-paste").value = "";
@@ -551,15 +714,24 @@
     byId("open-help").textContent = "The total of all open deals. Filled in for you when you load deals below.";
   }
 
-  // Takes CSV text from a file, the paste box or the example.
-  function loadText(text, isExample) {
+  // Takes CSV text from a file, the paste box or the example. `earlier` is
+  // true when it is the earlier file to compare with, which is read the same
+  // way and kept beside the deals loaded now.
+  function loadText(text, isExample, earlier) {
+    var errorId = earlier ? "earlier-error" : "deals-error";
     if (typeof text !== "string" || text.length > Deals.MAX_BYTES) {
-      showError("deals-error", "That is over 5 MB. Export open deals only, with fewer columns, and try again.");
+      showError(errorId, "That is over 5 MB. Export open deals only, with fewer columns, and try again.");
       return;
     }
     var table = Csv.parse(text, { maxRows: Deals.MAX_ROWS });
     if (!table.ok) {
-      showError("deals-error", table.message);
+      showError(errorId, table.message);
+      return;
+    }
+    if (earlier) {
+      state.earlierTable = table;
+      analyseEarlier();
+      render();
       return;
     }
     removeDeals();
@@ -571,18 +743,19 @@
     analyse();
   }
 
-  function loadFile(file) {
+  function loadFile(file, earlier) {
     if (!file) return;
+    var errorId = earlier ? "earlier-error" : "deals-error";
     if (file.size > Deals.MAX_BYTES) {
-      showError("deals-error", "That file is over 5 MB. Export open deals only, with fewer columns, and try again.");
+      showError(errorId, "That file is over 5 MB. Export open deals only, with fewer columns, and try again.");
       return;
     }
     var reader = new FileReader();
     reader.onload = function () {
-      loadText(String(reader.result), false);
+      loadText(String(reader.result), false, earlier);
     };
     reader.onerror = function () {
-      showError("deals-error", "That file could not be read.");
+      showError(errorId, "That file could not be read.");
     };
     reader.readAsText(file);
   }
@@ -647,7 +820,7 @@
   // asks for it. The address bar is never updated while typing, so the
   // numbers stay out of browser history. Deals, stage win rates, stage push
   // out rates, owner targets, group names and group figures are never part
-  // of the link.
+  // of the link. Neither are an earlier file, month figures or aging days.
   function inputsLink() {
     var inputs = readInputs();
     inputs.currency = currency();
@@ -712,16 +885,21 @@
       periodDays: example.periodDays,
       nextTarget: example.nextTarget,
     });
-    loadText(Sample.CSV, true);
+    loadText(Sample.CSV, true, false);
     example.stageRates.forEach(function (entry) {
       state.stageRates.set(entry[0], String(entry[1]));
     });
     example.groupTargets.forEach(function (entry) {
       state.groupTargets.set(entry[0], String(entry[1]));
     });
+    example.monthTargets.forEach(function (entry) {
+      state.monthTargets.set(entry[0], String(entry[1]));
+    });
+    byId("earlierClosed").value = String(example.earlierClosed);
     state.stageCells = [];
     state.groupCells = [];
-    render();
+    state.monthKeys = "";
+    loadText(Sample.CSV_EARLIER, true, true);
     setStatus("start-status", "Example loaded. The numbers and the 40 deals are made up.");
   });
 
@@ -734,22 +912,44 @@
 
   byId("deals-file").addEventListener("change", function (event) {
     var file = event.target.files && event.target.files[0];
-    loadFile(file);
+    loadFile(file, false);
     event.target.value = "";
   });
 
   byId("use-paste").addEventListener("click", function () {
     var text = byId("deals-paste").value;
     if (text.trim() === "") showError("deals-error", "Paste the rows first, with the header row on top.");
-    else loadText(text, false);
+    else loadText(text, false, false);
   });
+
+  byId("earlier-file").addEventListener("change", function (event) {
+    var file = event.target.files && event.target.files[0];
+    loadFile(file, true);
+    event.target.value = "";
+  });
+
+  byId("use-earlier-paste").addEventListener("click", function () {
+    var text = byId("earlier-paste").value;
+    if (text.trim() === "") showError("earlier-error", "Paste the earlier rows first, with the header row on top.");
+    else loadText(text, false, true);
+  });
+
+  byId("remove-earlier").addEventListener("click", function () {
+    removeEarlier();
+    render();
+    setStatus("start-status", "Earlier file removed.");
+  });
+
+  byId("agingDays").addEventListener("input", render);
+  byId("earlierClosed").addEventListener("input", render);
 
   Deals.FIELDS.forEach(function (field) {
     byId("col-" + field.id).addEventListener("change", function () {
       // A new grouping column changes the groups and nothing else, so what
       // was typed for the stages and the owners is kept.
-      state.groupTargets = new Map();
-      if (field.id !== "group") {
+      // The deal ID only matches the two files, so nothing typed depends on it.
+      if (field.id !== "id") state.groupTargets = new Map();
+      if (field.id !== "group" && field.id !== "id") {
         state.isExample = false;
         state.stageRates = new Map();
         state.stageSlips = new Map();

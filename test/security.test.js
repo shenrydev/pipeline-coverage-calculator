@@ -81,11 +81,13 @@ test("the page has no images, frames, forms that post, or embedded objects", () 
   assert.doesNotMatch(html, /<button(?![^>]*type="button")/);
 });
 
-test("the one file input takes a CSV, one file at a time, and has no name to post under", () => {
+test("the two file inputs each take a CSV, one file at a time, and have no name to post under", () => {
   const inputs = html.match(/<input[^>]*type="file"[^>]*>/g);
-  assert.equal(inputs.length, 1);
+  // The deals as they are now, and an earlier file of the same deals.
+  assert.equal(inputs.length, 2);
   assert.match(inputs[0], /id="deals-file" type="file" accept="\.csv,text\/csv,text\/plain"/);
-  assert.doesNotMatch(inputs[0], /multiple|webkitdirectory|capture|\sname=/);
+  assert.match(inputs[1], /id="earlier-file" type="file" accept="\.csv,text\/csv,text\/plain"/);
+  inputs.forEach((input) => assert.doesNotMatch(input, /multiple|webkitdirectory|capture|\sname=/));
   assert.doesNotMatch(html, /<(input|select|textarea|button|form)\b[^>]*\sname=/);
 });
 
@@ -173,7 +175,10 @@ test("a file is read as text by the page, once, after its size is checked", () =
   assert.equal(app.match(/new FileReader\(\)/g).length, 1);
   assert.equal(app.match(/readAsText\(/g).length, 1);
   assert.doesNotMatch(app, /readAsDataURL|readAsArrayBuffer|readAsBinaryString|\.arrayBuffer\(|\.stream\(|createObjectURL\(file/);
-  const loader = app.slice(app.indexOf("function loadFile(file)"), app.indexOf("// Shows text in a read-only box"));
+  // Both files go through this one function. The second argument only says which of the two it is.
+  const loader = app.slice(app.indexOf("function loadFile(file, earlier)"), app.indexOf("// Shows text in a read-only box"));
+  assert.ok(loader.length > 0 && app.indexOf("function loadFile(file, earlier)") > 0);
+  assert.equal(app.match(/loadFile\(/g).length, 3);
   assert.ok(loader.indexOf("if (file.size > Deals.MAX_BYTES)") < loader.indexOf("new FileReader()"));
   assert.ok(loader.indexOf("if (file.size > Deals.MAX_BYTES)") > 0);
   // The file's own name is never used.
@@ -183,7 +188,8 @@ test("a file is read as text by the page, once, after its size is checked", () =
 
 test("pasted and loaded text is checked against the size cap before it is parsed", () => {
   const app = read("app.js");
-  const loader = app.slice(app.indexOf("function loadText(text, isExample)"), app.indexOf("function loadFile(file)"));
+  assert.ok(app.indexOf("function loadText(text, isExample, earlier)") > 0);
+  const loader = app.slice(app.indexOf("function loadText(text, isExample, earlier)"), app.indexOf("function loadFile(file, earlier)"));
   assert.ok(loader.indexOf("text.length > Deals.MAX_BYTES") > 0);
   assert.ok(loader.indexOf("text.length > Deals.MAX_BYTES") < loader.indexOf("Csv.parse("));
   assert.match(loader, /Csv\.parse\(text, \{ maxRows: Deals\.MAX_ROWS \}\)/);
@@ -289,7 +295,7 @@ test("the only attributes a script sets are a fixed, harmless few", () => {
 test("an element id made by a script is a fixed word and a position, never text from a file", () => {
   const app = read("app.js");
   const ids = [...app.matchAll(/tableInput\(([^,]+),/g)].map((m) => m[1]).filter((id) => id !== "id");
-  assert.deepEqual(ids, ['"stage-rate-" + index', '"stage-slip-" + index', '"owner-target-" + index', '"group-target-" + index']);
+  assert.deepEqual(ids, ['"stage-rate-" + index', '"stage-slip-" + index', '"owner-target-" + index', '"group-target-" + index', '"month-target-" + index']);
   assert.equal(app.match(/\.id = /g).length, 1);
 });
 
@@ -352,6 +358,7 @@ test("the list of files in the project is pinned", () => {
     "index.html",
     "package.json",
     "report.js",
+    "sample-deals-earlier.csv",
     "sample-deals.csv",
     "sample.js",
     "screenshot.png",
@@ -409,11 +416,12 @@ test("every control on the page has a label, and every button has words on it", 
   const ids = [...html.matchAll(/<(?:input|select|textarea|progress)\b[^>]*\sid="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(ids, [
     "currency", "asOf", "target", "closed", "open", "winRate", "cycleDays", "daysLeft", "avgDeal", "slip", "periodDays", "nextTarget",
-    "deals-file", "deals-paste", "col-amount", "col-stage", "col-close", "col-owner", "col-created", "col-group", "date-order", "copy-text",
+    "deals-file", "deals-paste", "col-amount", "col-stage", "col-close", "col-owner", "col-created", "col-group", "col-id", "date-order",
+    "agingDays", "earlier-file", "earlier-paste", "earlierClosed", "copy-text",
   ]);
   ids.forEach((id) => assert.match(html, new RegExp(`<label for="${id}"`), `${id} has no label`));
   const buttons = [...html.matchAll(/<button\b[^>]*>([^<]*)<\/button>/g)];
-  assert.equal(buttons.length, 8);
+  assert.equal(buttons.length, 10);
   buttons.forEach((m) => {
     assert.ok(m[1].trim().length > 3, m[0]);
     assert.match(m[0], /type="button"/);
@@ -605,6 +613,10 @@ function openPage(hash) {
     choose: (text, size) => {
       const target = { files: [{ size: size === undefined ? text.length : size, text, name: "<img src=x onerror=alert(1)>.csv" }], value: "x" };
       get("deals-file").fire("change", { target });
+    },
+    chooseEarlier: (text, size) => {
+      const target = { files: [{ size: size === undefined ? text.length : size, text, name: "<img src=x onerror=alert(1)>.csv" }], value: "x" };
+      get("earlier-file").fire("change", { target });
     },
     paste: (text) => {
       get("deals-paste").value = text;
@@ -901,8 +913,8 @@ test("hostile text in a deals file only ever lands as plain text, escaped in Mar
   assert.equal(page.get("owner-rows").children[0].children[0].textContent, HOSTILE);
   // A header from the file is the text of an option, and its value is a position.
   const options = page.made.filter((node) => node.tagName === "option" && node.text === "<svg onload=alert(2)>");
-  // One option in each of the six column pickers.
-  assert.equal(options.length, 6);
+  // One option in each of the seven column pickers.
+  assert.equal(options.length, 7);
   options.forEach((option) => assert.equal(option.value, "4"));
   page.made.forEach((node) => {
     Object.keys(node.attributes).forEach((key) => {
@@ -1015,8 +1027,10 @@ test("pasting nothing asks for rows, and picking another column reads the file a
 
 test("the example built into the page is loaded without any request", () => {
   const app = read("app.js");
-  assert.match(app, /loadText\(Sample\.CSV, true\);/);
+  assert.match(app, /loadText\(Sample\.CSV, true, false\);/);
+  assert.match(app, /loadText\(Sample\.CSV_EARLIER, true, true\);/);
   assert.equal(typeof Sample.CSV, "string");
+  assert.equal(typeof Sample.CSV_EARLIER, "string");
 });
 
 // The numbers and links in the docs are checked against the code, so the
@@ -1075,7 +1089,7 @@ test("the README shows the screenshot, and the file is a real PNG 1280 wide", ()
 });
 
 test("the README's file table names every file the page loads and every test file", () => {
-  ["index.html", "style.css", "sample-deals.csv"].concat(scripts, files.filter((name) => name.startsWith("test/"))).forEach((name) => {
+  ["index.html", "style.css", "sample-deals.csv", "sample-deals-earlier.csv"].concat(scripts, files.filter((name) => name.startsWith("test/"))).forEach((name) => {
     assert.ok(readme.includes("| `" + name + "` |"), name);
   });
 });
@@ -1642,8 +1656,402 @@ test("the README's worked backwards and group figures match a real run of the pa
   rowTexts(page, "needed-rows").forEach((cells) => assert.ok(readme.includes("| " + cells.join(" | ") + " |"), cells.join(" | ")));
   page.click("copy-summary");
   const summary = page.copied[0];
-  const groups = summary.slice(summary.indexOf("### By Segment")).trim().split("\n").filter((line) => line.startsWith("| ") && !line.startsWith("| ---"));
+  const groups = summary.slice(summary.indexOf("### By Segment"), summary.indexOf("### Usable pipeline by close month")).trim().split("\n").filter((line) => line.startsWith("| ") && !line.startsWith("| ---"));
   assert.equal(groups.length, 5);
   groups.forEach((line) => assert.ok(readme.includes(line), line));
   assert.ok(readme.includes("> " + page.text("groups-note")));
+});
+
+// The three newer views: usable pipeline by close month, deal aging, and
+// what changed since an earlier file of the same deals.
+const checksum = (text) => {
+  let sum = 5381;
+  for (let i = 0; i < text.length; i++) sum = ((sum * 33) ^ text.charCodeAt(i)) >>> 0;
+  return sum;
+};
+const NEWER_HEADING = "\n### Usable pipeline by close month\n";
+const SMALL_NOW = "Deal ID,Stage,Amount,Close date,Created date\nD-1,Proposal,100000,2027-03-10,2026-12-01\nD-2,Discovery,50000,2027-03-20,2027-02-01\nD-3,Proposal,70000,2027-04-20,2027-01-10\n";
+const SMALL_EARLIER = "Deal ID,Stage,Amount,Close date,Created date\nD-1,Discovery,80000,2027-02-24,2026-12-01\nD-3,Proposal,70000,2027-03-20,2027-01-10\nD-9,Proposal,40000,2027-03-01,2026-11-01\n";
+
+test("what an earlier version wrote for the same inputs is still written, character for character, before anything newer", () => {
+  // The lengths and checksums are of the summary and the CSV made by the
+  // version before these views existed, for the quick numbers and the example.
+  const quick = openPage();
+  typeQuick(quick);
+  quick.click("copy-summary");
+  quick.click("save-csv");
+  assert.deepEqual([quick.copied[0].length, checksum(quick.copied[0])], [1815, 1885217870]);
+  assert.deepEqual([quick.downloads[0].text.length, checksum(quick.downloads[0].text.slice(1))], [1640, 2094566083]);
+
+  const page = openPage();
+  page.click("load-example");
+  page.click("copy-summary");
+  page.click("save-csv");
+  const older = page.copied[0].slice(0, page.copied[0].indexOf(NEWER_HEADING));
+  assert.deepEqual([older.length, checksum(older)], [6473, 3443510531]);
+  const csv = page.downloads[0].text.slice(1);
+  const olderCsv = csv.slice(0, csv.indexOf("\r\nClose month split,"));
+  assert.deepEqual([olderCsv.length, checksum(olderCsv)], [6304, 1014783731]);
+  assert.equal(csv.split("\r\n")[0], "Section,Item,Value,Deals,Open pipeline,Usable pipeline,Win rate %,Weighted,Still to close,Coverage,Expected gap");
+});
+
+test("a link made by an earlier version opens to the same figures, with none of the newer views", () => {
+  const page = openPage(EXAMPLE_LINK + EXAMPLE_NEWER);
+  assert.equal(page.text("verdict"), "Short by $252,750. You need 29 more deals created by Feb 19, 2027.");
+  assert.equal(page.text("card-landing"), "$747,250");
+  assert.equal(page.get("deal-results").hidden, true);
+  assert.equal(page.get("compare-results").hidden, true);
+  assert.equal(page.get("agingDays").value, "");
+  assert.equal(page.get("earlierClosed").value, "");
+  page.click("copy-summary");
+  assert.doesNotMatch(page.copied[0], /close month|Deal aging|earlier file/);
+});
+
+test("the example shows usable pipeline by close month against its made-up month figures", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.equal(page.get("months-wrap").hidden, false);
+  assert.deepEqual(rowTexts(page, "month-rows").map((cells) => cells.join(" | ")), [
+    "Close date has passed | 3 | $69,000 | $15,350 |  |  | ",
+    "Feb 2027 (Feb 15 to Feb 28) | 3 | $113,000 | $79,100 | Amount still to close in Feb 2027 (Feb 15 to Feb 28) | 0.8x | $70,900",
+    "Mar 2027 | 27 | $1,031,000 | $295,850 | Amount still to close in Mar 2027 | 2.2x | $174,150",
+    "No close date | 1 | $31,000 | $7,750 |  |  | ",
+  ]);
+  assert.deepEqual([page.get("month-target-1").value, page.get("month-target-2").value], ["150000", "470000"]);
+  assert.match(page.text("months-note"), /You typed \$620,000 for 2 months\. That adds up to the \$620,000 still to close\.$/);
+  // The month rows add up to usable pipeline.
+  assert.equal(69000 + 113000 + 1031000 + 31000, 1244000);
+});
+
+test("a month has no coverage until its own figure is typed, a bad figure counts as none, and nothing is split", () => {
+  const page = openPage();
+  typeQuick(page);
+  page.choose(Sample.CSV);
+  assert.deepEqual(rowTexts(page, "month-rows").map((cells) => cells.slice(5).join("|")), ["|", "|", "|", "|"]);
+  assert.match(page.text("months-note"), /The \$620,000 still to close is not split between the months/);
+  page.typeIn("month-target-2", "500000");
+  assert.deepEqual(rowTexts(page, "month-rows")[2].slice(5), ["2.1x", "$242,250"]);
+  assert.deepEqual(rowTexts(page, "month-rows")[1].slice(5), ["", ""]);
+  assert.match(page.text("months-note"), /You typed \$500,000 for 1 month\. That leaves \$120,000 of the \$620,000 still to close with no month\./);
+  for (const bad of ["abc", "-5", "<script>", "99999999999999"]) {
+    page.typeIn("month-target-2", bad);
+    assert.deepEqual(rowTexts(page, "month-rows")[2].slice(5), ["", ""], bad);
+  }
+  // The figure typed for a month is kept when the months are drawn again.
+  page.typeIn("month-target-2", "500000");
+  page.type("daysLeft", "80");
+  assert.equal(rowTexts(page, "month-rows").length, 6);
+  assert.equal(page.get("month-target-2").value, "500000");
+  page.type("daysLeft", "");
+  assert.equal(page.get("months-wrap").hidden, true);
+  assert.equal(page.text("months-note"), "Type the days left in the period to see usable pipeline by close month.");
+  page.type("daysLeft", "3000");
+  assert.equal(page.get("months-wrap").hidden, true);
+  assert.match(page.text("months-note"), /more than 24 months/);
+});
+
+test("the example shows days open by stage and deal by deal, against its own cycle length", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.match(page.text("aging-note"), /^Days open is the as of date, Feb 15, 2027, less the created date\. The 40 deals with a created date have been open 52 days on average, and 112 days at most\. 21 deals worth \$890,000 have been open longer than 40 days, your average sales cycle\./);
+  assert.deepEqual(rowTexts(page, "aging-stage-rows")[3], ["Negotiation", "7", "82", "98", "7", "$304,000"]);
+  assert.equal(rowTexts(page, "aging-deal-rows").length, 25);
+  assert.deepEqual(rowTexts(page, "aging-deal-rows")[0], ["31", "Example deal 30", "Contract sent", "Priya", "$37,000", "Oct 26, 2026", "112", "Yes"]);
+  assert.equal(page.text("aging-more"), "The 25 deals open longest are listed. 15 more deals are counted above and not listed.");
+});
+
+test("the aging threshold is the cycle length or the number typed, follows the as of date, and a bad number falls back with a message", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.typeIn("agingDays", "100");
+  assert.match(page.text("aging-note"), /4 deals worth \$159,000 have been open longer than 100 days, the number of days you typed\./);
+  for (const bad of ["abc", "-5", "<script>alert(1)</script>", "5000"]) {
+    page.typeIn("agingDays", bad);
+    assert.equal(page.get("agingDays-error").hidden, false, bad);
+    assert.match(page.text("aging-note"), /longer than 40 days, your average sales cycle\./, bad);
+  }
+  page.typeIn("agingDays", "");
+  assert.equal(page.get("agingDays-error").hidden, true);
+  page.type("cycleDays", "");
+  assert.match(page.text("aging-note"), /Type an average sales cycle, or a number of days for this table/);
+  assert.doesNotMatch(page.text("aging-note"), /longer than \d/);
+  page.type("cycleDays", "40");
+  page.type("asOf", "2027-02-25");
+  assert.match(page.text("aging-note"), /open 62 days on average, and 122 days at most/);
+  // With no created date column there is nothing to age.
+  page.pick("col-created", "-1");
+  assert.equal(page.get("aging-wrap").hidden, true);
+  assert.equal(page.text("aging-note"), "Pick a created date column to see how long each deal has been open.");
+  // The link never carries the aging days.
+  page.pick("col-created", "5");
+  page.typeIn("agingDays", "77");
+  page.click("copy-link");
+  assert.doesNotMatch(page.copied[0], /77/);
+});
+
+test("the example compares its deals with the made-up earlier file", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.equal(page.text("earlier-status"), "Read 37 open deals from 37 rows of the earlier file. The earlier file is made up too.");
+  assert.equal(page.get("earlierClosed").value, "310000");
+  assert.equal(page.get("compare-results").hidden, false);
+  assert.equal(page.text("compare-note"), "Deals are matched by the column Deal. The earlier file has 37 open deals and the file loaded now has 40. 34 deals are in both. A stage counts as further along when the win rate typed for it is higher.");
+  assert.deepEqual(rowTexts(page, "compare-total-rows").map((cells) => cells.join(" | ")), [
+    "Open deals | 37 | 40 | +3",
+    "Open pipeline | $1,345,000 | $1,469,000 | +$124,000",
+    "Cannot close in time | $0 | $225,000 | +$225,000",
+    "Usable pipeline | $1,345,000 | $1,244,000 | -$101,000",
+    "Weighted pipeline (by stage) | $402,950 | $398,050 | -$4,900",
+    "Gap to target | $690,000 | $620,000 | -$70,000",
+    "Coverage you have (usable pipeline / gap) | 1.9x | 2.0x | +0.1x",
+  ]);
+  assert.deepEqual(rowTexts(page, "compare-kind-rows").map((cells) => cells.slice(0, 3).join(" | ")), [
+    "Added: in the file now, not in the earlier one | 6 | $212,000",
+    "Removed: in the earlier file, not in the file now | 3 | $85,000",
+    "Amount went up | 2 | +$12,000",
+    "Amount went down | 2 | -$15,000",
+    "Stage moved forward | 5 | $207,000",
+    "Stage moved back | 2 | $58,000",
+    "Close date pushed out | 5 | $186,000",
+    "Close date pulled in | 1 | $36,000",
+  ]);
+  assert.equal(rowTexts(page, "compare-kind-rows")[6][3], "By 17 days on average, and 28 days at most");
+  assert.equal(rowTexts(page, "compare-deal-rows").length, 26);
+  assert.deepEqual(rowTexts(page, "compare-deal-rows")[22], ["Example deal 27", "$32,000", "Close date pushed out by 28 days", "Mar 18, 2027", "Apr 15, 2027"]);
+  // The short answer and the older figures do not move.
+  assert.equal(page.text("verdict"), EXAMPLE_VERDICT);
+  assert.equal(page.text("card-landing"), "$778,050");
+});
+
+test("two small files are compared by the ID column picked, and closed won for the earlier file changes only its own gap", () => {
+  const page = openPage();
+  typeQuick(page);
+  page.choose(SMALL_NOW);
+  assert.equal(page.get("col-id").value, "0");
+  assert.equal(page.get("compare-results").hidden, true);
+  page.chooseEarlier(SMALL_EARLIER);
+  assert.equal(page.text("earlier-status"), "Read 3 open deals from 3 rows of the earlier file.");
+  assert.deepEqual(rowTexts(page, "compare-kind-rows").map((cells) => cells.slice(0, 3).join(" | ")), [
+    "Added: in the file now, not in the earlier one | 1 | $50,000",
+    "Removed: in the earlier file, not in the file now | 1 | $40,000",
+    "Amount went up | 1 | +$20,000",
+    "Amount went down | 0 | $0",
+    "Stage moved forward | 0 | $0",
+    "Stage moved back | 0 | $0",
+    "Stage changed, direction not known | 1 | $100,000",
+    "Close date pushed out | 2 | $170,000",
+    "Close date pulled in | 0 | $0",
+  ]);
+  assert.match(page.text("compare-note"), /Type a win rate for each stage to see which stage moves are forward and which are back\./);
+  assert.deepEqual(rowTexts(page, "compare-total-rows")[3], ["Usable pipeline", "$190,000", "$150,000", "-$40,000"]);
+  assert.deepEqual(rowTexts(page, "compare-total-rows")[5], ["Gap to target", "$620,000", "$620,000", "No change"]);
+  assert.deepEqual(rowTexts(page, "compare-bridge-rows").map((cells) => cells[1]), ["$190,000", "+$50,000", "-$40,000", "+$20,000", "No change", "$220,000"]);
+  // Stage rates give the move a direction.
+  page.typeIn("stage-rate-0", "30");
+  page.typeIn("stage-rate-1", "10");
+  assert.deepEqual(rowTexts(page, "compare-kind-rows")[4].slice(0, 3), ["Stage moved forward", "1", "$100,000"]);
+  assert.equal(rowTexts(page, "compare-kind-rows").length, 8);
+  page.typeIn("earlierClosed", "300000");
+  assert.deepEqual(rowTexts(page, "compare-total-rows")[5], ["Gap to target", "$700,000", "$620,000", "-$80,000"]);
+  assert.match(page.text("compare-totals-note"), /from the \$300,000 closed won you typed for it\.$/);
+  assert.equal(page.text("verdict"), "Short by $585,000. You need 94 more deals created by Feb 19, 2027.");
+  for (const bad of ["abc", "-1", "<img src=x>"]) {
+    page.typeIn("earlierClosed", bad);
+    assert.equal(page.get("earlierClosed-error").hidden, false);
+    assert.deepEqual(rowTexts(page, "compare-total-rows")[5][1], "$620,000");
+  }
+  page.click("remove-earlier");
+  assert.equal(page.get("compare-results").hidden, true);
+  assert.equal(page.text("earlier-status"), "");
+  assert.equal(page.get("earlierClosed").value, "");
+  assert.equal(page.get("deal-results").hidden, false);
+});
+
+test("the earlier file can be pasted, needs the ID column and the same headers, and says what it could not compare", () => {
+  const page = openPage();
+  typeQuick(page);
+  page.choose(SMALL_NOW);
+  page.get("earlier-paste").value = "  ";
+  page.click("use-earlier-paste");
+  assert.equal(page.text("earlier-error"), "Paste the earlier rows first, with the header row on top.");
+  page.get("earlier-paste").value = SMALL_EARLIER.replace("Deal ID,Stage", " deal id ,Phase").replace("Created date", "Made");
+  page.click("use-earlier-paste");
+  assert.equal(page.get("compare-results").hidden, false);
+  assert.equal(page.text("earlier-status"), "Read 3 open deals from 3 rows of the earlier file. It has no column named Stage, or Created date, so nothing is compared by that.");
+  assert.match(page.text("compare-note"), /Stage moves are not shown, because one of the files has no stage column\./);
+  assert.equal(rowTexts(page, "compare-kind-rows").length, 6);
+
+  page.pick("col-id", "-1");
+  assert.equal(page.text("earlier-error"), "Pick the Deal ID column above. The deals in the two files are matched by it.");
+  assert.equal(page.get("compare-results").hidden, true);
+  page.pick("col-id", "0");
+  assert.equal(page.get("compare-results").hidden, false);
+
+  page.chooseEarlier("Name,Amount\nx,5\n");
+  assert.equal(page.text("earlier-error"), "The earlier file needs the same headers as the file loaded now. It has no column named Deal ID, or Stage, or Close date, or Created date.");
+  assert.equal(page.get("compare-results").hidden, true);
+  // The deals loaded now are untouched by a bad earlier file.
+  assert.equal(page.text("deals-status"), "Read 3 open deals from 3 rows.");
+  assert.equal(page.get("deal-results").hidden, false);
+});
+
+for (const [name, text, size, message] of [
+  ["an earlier file over 5 MB", "Deal ID,Amount\nD-1,1\n", 5 * 1024 * 1024 + 1, "That file is over 5 MB. Export open deals only, with fewer columns, and try again."],
+  ["earlier text over 5 MB", "Deal ID,Amount\n" + "D,1\n".repeat(1400000), 10, "That is over 5 MB. Export open deals only, with fewer columns, and try again."],
+  ["an empty earlier file", "", 0, "That file is empty."],
+  ["an earlier file that is not text", "PK\u0003\u0004\u0000\u0000", undefined, "That does not look like a CSV file. Export your open deals as CSV and try again."],
+  ["an earlier file where no row can be read", "Deal ID,Amount\nD-1,abc\n", undefined, "No open deals could be read from the earlier file."],
+]) {
+  test(`${name} is refused with a plain message and leaves everything else as it was`, () => {
+    const page = openPage();
+    typeQuick(page);
+    page.choose(SMALL_NOW);
+    const before = page.text("verdict");
+    page.chooseEarlier(text, size);
+    assert.equal(page.text("earlier-error"), message);
+    assert.equal(page.get("earlier-error").hidden, false);
+    assert.equal(page.get("compare-results").hidden, true);
+    assert.equal(page.text("verdict"), before);
+    assert.equal(page.text("deals-error"), "");
+    assert.equal(page.get("deal-results").hidden, false);
+  });
+}
+
+test("duplicate and blank IDs are left out of the changes and counted, and a deal now in a closed stage says so", () => {
+  const page = openPage();
+  typeQuick(page);
+  page.choose("Deal ID,Stage,Amount\nD-1,Proposal,100\nD-2,Proposal,200\nD-2,Proposal,300\n,Proposal,50\nD-7,Closed Won,900\n");
+  page.chooseEarlier("Deal ID,Stage,Amount\nD-1,Proposal,100\nD-2,Proposal,200\nD-7,Proposal,900\nD-8,Proposal,10\n");
+  assert.match(page.text("compare-note"), /1 deal is in both\. 4 rows could not be matched and are left out of the changes: 1 with no ID, and 3 with an ID that a file holds more than once\./);
+  assert.deepEqual(rowTexts(page, "compare-kind-rows")[1], ["Removed: in the earlier file, not in the file now", "2", "$910", "1 deal is in a closed, won or lost stage in the file loaded now"]);
+  assert.deepEqual(rowTexts(page, "compare-deal-rows"), [
+    ["D-7", "$900", "Removed", "Proposal", "In the stage Closed Won, which is not open pipeline"],
+    ["D-8", "$10", "Removed", "Proposal", "Not in the file"],
+  ]);
+  assert.deepEqual(rowTexts(page, "compare-bridge-rows").map((cells) => cells.join(" | ")), [
+    "Open pipeline in the earlier file | $1,210", "Deals added | No change", "Deals removed | -$910", "Amounts that went up | No change",
+    "Amounts that went down | No change", "Rows that could not be matched, net | +$350", "Open pipeline now | $650",
+  ]);
+});
+
+test("the newer views are in the Markdown summary and the CSV download, and never in the link", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.click("copy-summary");
+  const summary = page.copied[0];
+  assert.deepEqual(summary.match(/^### .*$/gm).slice(-3), ["### Usable pipeline by close month", "### Deal aging", "### What changed since the earlier file"]);
+  assert.match(summary, /\| Usable pipeline \| \$1,345,000 \| \$1,244,000 \| -\$101,000 \|/);
+  page.click("save-csv");
+  const lines = page.downloads[0].text.split("\r\n");
+  assert.ok(lines.includes("Close month,Mar 2027,2027-03,27,,1031000,,295850,470000,2.19,174150"));
+  assert.ok(lines.includes("Deal aging,Open too long,,21,890000,,,,,,"));
+  assert.ok(lines.includes('Earlier file and now,"Usable pipeline, change",-101000,,,,,,,,'));
+  assert.ok(lines.includes("Changes since the earlier file,Close date pushed out,186000,5,,,,,,,"));
+  page.click("copy-link");
+  assert.equal(page.copied[1], SITE + EXAMPLE_LINK + EXAMPLE_NEWER);
+  assert.doesNotMatch(page.copied[1], /310000|150000|470000|Example|earlier/i);
+});
+
+test("clearing, removing the deals and opening a link each drop the earlier file, the month figures and the aging days", () => {
+  for (const act of [(page) => page.click("clear"), (page) => page.click("remove-deals"), (page) => page.openLink(EXAMPLE_LINK)]) {
+    const page = openPage();
+    page.click("load-example");
+    page.typeIn("agingDays", "55");
+    act(page);
+    assert.equal(page.get("agingDays").value, "");
+    assert.equal(page.get("earlierClosed").value, "");
+    assert.equal(page.text("earlier-status"), "");
+    // Loading the same deals again brings none of it back.
+    typeQuick(page);
+    page.choose(Sample.CSV);
+    assert.equal(page.get("month-rows").children.length, 4);
+    assert.equal(page.get("compare-results").hidden, true);
+    assert.equal(page.get("month-target-2").value, "");
+    assert.match(page.text("months-note"), /is not split between the months/);
+  }
+});
+
+test("hostile text in an earlier file, in deal IDs and in the ID header only ever lands as plain text", () => {
+  const bad = '=HYPERLINK("http://bad.example")<img onerror=a()>[x](y)';
+  const header = "<svg onload=alert(2)>";
+  const now = `${header},Stage,Amount,Close date,Created date\n"${bad.replace(/"/g, '""')}",__proto__,100000,2027-03-10,2026-10-01\n@SUM(1),constructor,50000,2027-03-12,2026-12-01\n`;
+  const earlier = `${header},Stage,Amount,Close date,Created date\n"${bad.replace(/"/g, '""')}","${bad.replace(/"/g, '""')}",80000,2027-03-01,2026-10-01\n-9+1,<script>x</script>,10,2027-03-01,2026-10-01\n`;
+  const page = openPage();
+  typeQuick(page);
+  page.choose(now);
+  page.pick("col-id", "0");
+  page.chooseEarlier(earlier);
+  assert.equal(page.get("compare-results").hidden, false);
+  assert.equal(page.text("compare-note").includes("Deals are matched by the column " + header + "."), true);
+  const changed = rowTexts(page, "compare-deal-rows");
+  assert.deepEqual(changed.find((cells) => cells[2] === "Stage changed"), [bad, "$100,000", "Stage changed", bad, "__proto__"]);
+  assert.deepEqual(changed.find((cells) => cells[2] === "Removed"), ["-9+1", "$10", "Removed", "<script>x</script>", "Not in the file"]);
+  assert.equal(rowTexts(page, "aging-deal-rows")[0][1], bad);
+  page.made.forEach((node) => {
+    Object.keys(node.attributes).forEach((key) => {
+      assert.ok(!node.attributes[key].includes("bad.example"), key);
+      assert.ok(!/onerror|onload|script/.test(node.attributes[key]), key);
+    });
+    assert.ok(node.href === undefined || !String(node.href).includes("bad.example"));
+    assert.ok(node.id === undefined || /^[a-zA-Z0-9-]+$/.test(node.id), String(node.id));
+    assert.ok(!["script", "img", "iframe", "object", "embed", "style", "link"].includes(node.tagName), node.tagName);
+    assert.ok(!/onerror|onload/.test(node.className));
+  });
+  assert.ok(page.made.every((node) => !node.text.includes(".csv") || node.text.includes("pipeline-coverage-results.csv")));
+
+  page.click("copy-summary");
+  assert.doesNotMatch(page.copied[0], /<img|<svg|<script/);
+  assert.match(page.copied[0], /Deals are matched by the column &lt;svg onload=alert\(2\)&gt;\./);
+  page.click("save-csv");
+  const lines = page.downloads[0].text.split("\r\n");
+  lines.forEach((line) => assert.doesNotMatch(line, /(^|,)"?[=+@]/, line));
+  lines.forEach((line) => assert.doesNotMatch(line, /(^|,)"?-(?!\d+(\.\d+)?(,|$))/, line));
+  assert.equal(lines.filter((line) => line.startsWith('Changed deal,"\'=HYPERLINK(')).length, 3);
+  assert.equal(lines.filter((line) => line.startsWith("Changed deal,'-9+1,")).length, 1);
+  assert.equal(lines.filter((line) => line.startsWith('Earlier file,Deals matched by the column,<svg onload=alert(2)>')).length, 1);
+  page.click("copy-link");
+  assert.equal(page.copied[1], SITE + "#v=1&cur=USD&on=2027-02-15&t=1000000&c=380000&o=150000&w=25&s=40&d=44&a=25000");
+  assert.equal({}.polluted, undefined);
+});
+
+test("the earlier file is read by the same guarded path as the deals, and the two views it feeds use no clock and no storage", () => {
+  const app = read("app.js");
+  // One reader, one parser, one size check each: the earlier file adds none.
+  assert.match(app, /byId\("earlier-file"\)\.addEventListener\("change", function \(event\) \{\s*var file = event\.target\.files && event\.target\.files\[0\];\s*loadFile\(file, true\);/);
+  assert.match(app, /else loadText\(text, false, true\);/);
+  assert.equal(app.match(/new Date\(\)/g).length, 1);
+  assert.match(app, /function today\(\) \{\s*var now = new Date\(\);/);
+  for (const name of ["coverage.js", "report.js", "deals.js"]) assert.doesNotMatch(read(name), /Date\.now|new Date\(\)/, name);
+  // Deal IDs are kept in Maps and Sets, never as keys of a plain object.
+  const coverage = read("coverage.js");
+  assert.match(coverage, /var out = \{ map: new Map\(\), repeated: new Set\(\)/);
+  assert.match(coverage, /var closedNow = new Map\(\);/);
+  assert.doesNotMatch(coverage, /\[id\]|\[deal\.id\]|\[entry\.id\]/);
+  assert.match(app, /monthTargets: new Map\(\),/);
+});
+
+test("the page says what the three newer views do and do not do, in the open and in the README", () => {
+  const flat = html.replace(/\s+/g, " ");
+  assert.match(flat, /It is never uploaded, stored or put in a link\. <\/p> <div class="field"> <label for="earlier-file">/);
+  assert.match(flat, /An earlier file, the month figures and the aging days are never in it either\./);
+  for (const text of [flat, readme.replace(/\s+/g, " ")]) {
+    assert.match(text, /days open = the as of date - the created date/i);
+    assert.match(text, /A target is never split between months/);
+    assert.match(text, /Open pipeline in the earlier file \+ added - removed \+ amounts up - amounts down = open pipeline now/i);
+    assert.doesNotMatch(text, /\bstale\b/i);
+  }
+});
+
+test("the README's month, aging and earlier file figures match a real run of the page", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.click("copy-summary");
+  const summary = page.copied[0];
+  const newer = summary.slice(summary.indexOf(NEWER_HEADING));
+  const tableLines = newer.split("\n").filter((line) => line.startsWith("| ") && !line.startsWith("| ---"));
+  // The aging list is long, so the README shows its first five deals.
+  const agingList = tableLines.filter((line) => /^\| \d+ \| Example deal/.test(line));
+  assert.equal(agingList.length, 25);
+  tableLines.filter((line) => !agingList.slice(5).includes(line)).forEach((line) => assert.ok(readme.includes(line), line));
+  for (const id of ["months-note", "aging-note", "compare-note", "compare-totals-note"]) assert.ok(readme.includes("> " + page.text(id)), id);
 });
