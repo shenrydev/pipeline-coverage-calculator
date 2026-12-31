@@ -580,8 +580,10 @@
   // A change in an amount, with its sign: "+$6,000", "-$9,000" or "No change".
   function signedMoney(value, currency, F) {
     if (value === null) return NEEDS_MORE;
-    var whole = Math.round(value);
-    return whole === 0 ? "No change" : (whole > 0 ? "+" : "") + F.money(whole, currency);
+    // Half a unit rounds away from zero, up or down, as F.money does, so a
+    // decrease reads the same here as in the table of kinds.
+    var whole = Math.round(Math.abs(value));
+    return whole === 0 ? "No change" : (value > 0 ? "+" : "-") + F.money(whole, currency);
   }
 
   // The name of one row of the by month table.

@@ -1135,3 +1135,25 @@ test("hostile deal IDs, stages and a hostile ID header are escaped in Markdown a
   assert.equal(lines.filter((line) => line.startsWith('"Days open by deal, open too long","\'=HYPERLINK(')).length, 1);
   assert.equal(lines.filter((line) => line.startsWith("Days open by deal,'-2+3,5,")).length, 1);
 });
+
+test("a decrease that ends in fifty cents rounds the same way in the kinds table and in the bridge", () => {
+  const nowById = new Map(readNow.deals.map((deal) => [deal.id, deal]));
+  let done = false;
+  const earlierDeals = readEarlier.deals.map((deal) => {
+    const match = nowById.get(deal.id);
+    if (done || !match || match.amount !== deal.amount) return deal;
+    done = true;
+    return Object.assign({}, deal, { amount: deal.amount + 94.5 });
+  });
+  assert.equal(done, true);
+  const r = fullResult({ earlier: { deals: earlierDeals, closed: e.earlierClosed, hasStage: true, hasClose: true, idLabel: "Deal" } });
+  assert.equal(r.compare.bridge.down, 15094.5);
+  const kind = R.compareKindRows(r, "USD", F).find((row) => row.key === "amountDown");
+  const bridge = R.compareBridgeRows(r, "USD", F).find((row) => row.label === "Amounts that went down");
+  assert.equal(kind.text, "-$15,095");
+  assert.equal(bridge.text, "-$15,095");
+  assert.equal(bridge.value, -15094.5);
+  // The totals table uses the same words for a change.
+  const open = R.compareTotalRows(r, "USD", F).find((row) => row.label === "Open pipeline");
+  assert.equal(open.change, "+$123,906");
+});
