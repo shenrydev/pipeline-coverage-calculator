@@ -124,13 +124,13 @@ test("cutting a name never leaves half of a two part character", () => {
 });
 
 for (const [headers, expected] of [
-  [["Deal", "Owner", "Stage", "Amount", "Close date", "Created date"], { amount: 3, stage: 2, close: 4, owner: 1, created: 5, group: -1 }],
-  [["Opportunity Name", "Opportunity Owner", "Stage", "Amount", "Close Date", "Created Date"], { amount: 3, stage: 2, close: 4, owner: 1, created: 5, group: -1 }],
-  [["Deal value", "Deal stage", "Expected close", "Assigned to", "Date added"], { amount: 0, stage: 1, close: 2, owner: 3, created: 4, group: -1 }],
-  [["ARR", "Phase", "Closing", "Rep", "Opened"], { amount: 0, stage: 1, close: 2, owner: 3, created: 4, group: -1 }],
-  [["Name", "Amount"], { amount: 1, stage: -1, close: -1, owner: -1, created: -1, group: -1 }],
-  [["x", "y"], { amount: -1, stage: -1, close: -1, owner: -1, created: -1, group: -1 }],
-  [[], { amount: -1, stage: -1, close: -1, owner: -1, created: -1, group: -1 }],
+  [["Deal", "Owner", "Stage", "Amount", "Close date", "Created date"], { amount: 3, stage: 2, close: 4, owner: 1, created: 5, group: -1, id: 0 }],
+  [["Opportunity Name", "Opportunity Owner", "Stage", "Amount", "Close Date", "Created Date"], { amount: 3, stage: 2, close: 4, owner: 1, created: 5, group: -1, id: 0 }],
+  [["Deal value", "Deal stage", "Expected close", "Assigned to", "Date added"], { amount: 0, stage: 1, close: 2, owner: 3, created: 4, group: -1, id: -1 }],
+  [["ARR", "Phase", "Closing", "Rep", "Opened"], { amount: 0, stage: 1, close: 2, owner: 3, created: 4, group: -1, id: -1 }],
+  [["Name", "Amount"], { amount: 1, stage: -1, close: -1, owner: -1, created: -1, group: -1, id: -1 }],
+  [["x", "y"], { amount: -1, stage: -1, close: -1, owner: -1, created: -1, group: -1, id: -1 }],
+  [[], { amount: -1, stage: -1, close: -1, owner: -1, created: -1, group: -1, id: -1 }],
 ]) {
   test(`columns are guessed from the headers ${JSON.stringify(headers)}`, () => {
     assert.deepEqual(D.guessColumns(headers), expected);
@@ -138,7 +138,7 @@ for (const [headers, expected] of [
 }
 
 test("guessing columns from something that is not a list of text gives no columns", () => {
-  const none = { amount: -1, stage: -1, close: -1, owner: -1, created: -1, group: -1 };
+  const none = { amount: -1, stage: -1, close: -1, owner: -1, created: -1, group: -1, id: -1 };
   assert.deepEqual(D.guessColumns(null), none);
   assert.deepEqual(D.guessColumns([5, null, {}]), none);
 });
@@ -161,7 +161,7 @@ test("reads deals with every column", () => {
   assert.deepEqual(read.deals, [
     { row: 2, amount: 12500, stage: "Proposal", owner: "Avery", closeDay: day(2027, 3, 31), createdDay: day(2027, 1, 5) },
   ]);
-  assert.deepEqual(read.has, { stage: true, close: true, owner: true, created: true, group: false });
+  assert.deepEqual(read.has, { stage: true, close: true, owner: true, created: true, group: false, id: false });
   assert.deepEqual(read.stages, ["Proposal"]);
 });
 
@@ -169,7 +169,7 @@ test("reads deals with only an amount column", () => {
   const read = readText("Amount\n100\n200\n");
   assert.equal(read.deals.length, 2);
   assert.deepEqual(read.deals[0], { row: 2, amount: 100, stage: "(no stage)", owner: "(no owner)", closeDay: null, createdDay: null });
-  assert.deepEqual(read.has, { stage: false, close: false, owner: false, created: false, group: false });
+  assert.deepEqual(read.has, { stage: false, close: false, owner: false, created: false, group: false, id: false });
 });
 
 test("a row with an amount or a date that cannot be read is counted and skipped", () => {
@@ -285,7 +285,7 @@ test("the limits are the ones the page states", () => {
   assert.equal(D.MAX_BYTES, 5 * 1024 * 1024);
   assert.equal(D.MAX_ROWS, 20000);
   assert.equal(D.MAX_STAGES, 30);
-  assert.deepEqual(D.FIELDS.map((field) => field.id), ["amount", "stage", "close", "owner", "created", "group"]);
+  assert.deepEqual(D.FIELDS.map((field) => field.id), ["amount", "stage", "close", "owner", "created", "group", "id"]);
   assert.deepEqual(D.FIELDS.filter((field) => field.required).map((field) => field.id), ["amount"]);
 });
 
@@ -343,4 +343,65 @@ test("a grouping column with a different value on every row is still read", () =
   const read = readText("Amount,Segment\n" + rows + "\n");
   assert.equal(read.ok, true);
   assert.equal(new Set(read.deals.map((deal) => deal.group)).size, 2000);
+});
+
+// The deal ID column, and reading an earlier file by the same headers.
+for (const [header, guessed] of [
+  ["Deal ID", true], ["Opportunity Id", true], ["ID", true], ["Deal", true], ["Opportunity Name", true], ["Opp number", true], ["Deal no.", true],
+  ["Name", false], ["Account", false], ["Paid", false], ["Identity", false], ["Deal notes", false],
+]) {
+  test(`the header ${JSON.stringify(header)} is ${guessed ? "" : "not "}picked as the deal ID`, () => {
+    assert.equal(D.guessColumns(["Amount", header]).id, guessed ? 1 : -1);
+  });
+}
+
+test("the deal ID is the last column guessed, so it never takes a column another field wants", () => {
+  assert.deepEqual(D.guessColumns(["Owner ID", "Deal value", "Deal stage", "Deal ID"]), { amount: 1, stage: 2, close: -1, owner: 0, created: -1, group: -1, id: 3 });
+});
+
+test("a deal carries its ID only when an ID column is picked, as one clean line", () => {
+  const text = "Deal ID,Amount\n  D-1  ,100\n,200\n\"two\nlines\",300\n" + "x".repeat(200) + ",400\n";
+  const withId = readText(text);
+  assert.equal(withId.has.id, true);
+  assert.deepEqual(withId.deals.map((deal) => deal.id), ["D-1", "", "two lines", "x".repeat(60)]);
+  const parsed = Csv.parse(text);
+  const without = D.read(parsed, { amount: 1 });
+  assert.equal(without.has.id, false);
+  assert.ok(without.deals.every((deal) => !("id" in deal)));
+  assert.deepEqual(without.closed, []);
+});
+
+test("rows left out for a closed stage are listed by ID, when an ID column is picked", () => {
+  const read = readText("Deal ID,Stage,Amount\nD-1,Proposal,100\nD-2,Closed Won,500\n,Closed Lost,200\nD-4,Lost,60\n");
+  assert.equal(read.closedLeftOut, 3);
+  assert.deepEqual(read.closed, [{ id: "D-2", stage: "Closed Won" }, { id: "D-4", stage: "Lost" }]);
+  assert.deepEqual(readText("Stage,Amount\nClosed Won,500\nProposal,1\n").closed, []);
+});
+
+test("an earlier file is read by the columns with the same headers, wherever they sit", () => {
+  const headers = ["Deal ID", "Owner", "Stage", "Amount", "Close date", "Created date", "Segment"];
+  const mapping = D.guessColumns(headers);
+  assert.deepEqual(D.sameColumns(headers, mapping, ["Created Date", " amount ", "Extra", "STAGE", "deal id", "Close date", "Owner", "Segment"]), {
+    mapping: { amount: 1, stage: 3, close: 5, owner: -1, created: 0, group: -1, id: 4 },
+    missing: [],
+  });
+  assert.deepEqual(D.sameColumns(headers, mapping, ["Deal ID", "Amount"]), {
+    mapping: { amount: 1, stage: -1, close: -1, owner: -1, created: -1, group: -1, id: 0 },
+    missing: ["stage", "close", "created"],
+  });
+  // A field with no column picked in the first file is not looked for in the second.
+  assert.deepEqual(D.sameColumns(headers, { amount: 3 }, ["Amount", "Stage"]).missing, []);
+  assert.deepEqual(D.sameColumns(headers, mapping, ["x"]).missing, ["id", "amount", "stage", "close", "created"]);
+});
+
+test("matching headers copes with input that is not a list of text", () => {
+  const none = { amount: -1, stage: -1, close: -1, owner: -1, created: -1, group: -1, id: -1 };
+  for (const bad of [null, undefined, "x", 5, {}]) {
+    assert.deepEqual(D.sameColumns(bad, { amount: 0 }, ["Amount"]), { mapping: none, missing: [] });
+    assert.deepEqual(D.sameColumns(["Amount"], { amount: 0 }, bad), { mapping: none, missing: [] });
+  }
+  assert.deepEqual(D.sameColumns(["Amount"], { amount: 0 }, [5, null, {}]).missing, ["amount"]);
+  assert.deepEqual(D.sameColumns([null], { amount: 0 }, [null]).missing, ["amount"]);
+  assert.deepEqual(D.sameColumns(["Amount"], { amount: 7, id: "0", stage: -3 }, ["Amount"]), { mapping: none, missing: [] });
+  assert.deepEqual(D.sameColumns(["__proto__"], { amount: 0 }, ["constructor", "__proto__"]).mapping.amount, 1);
 });

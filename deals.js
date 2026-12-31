@@ -17,9 +17,10 @@
   var DAY_MS = 86400000;
   var MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-  // The six columns the page can use. Only the amount is required. The last
-  // one is a grouping the person picks: any column, such as segment, region
-  // or product.
+  // The seven columns the page can use. Only the amount is required. The
+  // sixth is a grouping the person picks: any column, such as segment, region
+  // or product. The last is the deal's own ID, which is only used to match a
+  // deal with itself in an earlier file.
   var FIELDS = [
     { id: "amount", label: "Amount", required: true, guess: /amount|value|\barr\b|\bacv\b|\btcv\b|revenue|deal size/i },
     { id: "stage", label: "Stage", required: false, guess: /stage|status|phase/i },
@@ -27,6 +28,7 @@
     { id: "owner", label: "Owner", required: false, guess: /owner|\brep\b|assigned|seller|account exec/i },
     { id: "created", label: "Created date", required: false, guess: /creat|opened|date added/i },
     { id: "group", label: "Group by", required: false, guess: /segment|region|territor|product|industry|vertical|\bteam\b/i },
+    { id: "id", label: "Deal ID", required: false, guess: /\bid\b|^\s*(deal|opportunity|opp)( name| number| no\.?)?\s*$/i },
   ];
 
   // A stage with one of these words is a closed deal, not open pipeline.
@@ -160,17 +162,48 @@
     return typeof value === "number" && value >= 0 && value < width && Math.floor(value) === value ? value : -1;
   }
 
+  // The columns of a second file that carry the same headers as the columns
+  // picked in the first, so an earlier export is read the same way as the one
+  // loaded now. Capitals and spaces around a header do not matter. Returns
+  // { mapping, missing }: `missing` lists the fields whose header the second
+  // file does not have. The grouping and the owner are not looked for,
+  // because nothing is compared by them.
+  var COMPARED = ["id", "amount", "stage", "close", "created"];
+  function sameColumns(headers, mapping, otherHeaders) {
+    var out = { mapping: {}, missing: [] };
+    FIELDS.forEach(function (field) {
+      out.mapping[field.id] = -1;
+    });
+    if (!Array.isArray(headers) || !Array.isArray(otherHeaders)) return out;
+    var key = function (value) {
+      return typeof value === "string" ? value.trim().toLowerCase() : null;
+    };
+    COMPARED.forEach(function (id) {
+      var at = column(mapping, id, headers.length);
+      if (at === -1) return;
+      var wanted = key(headers[at]);
+      var found = -1;
+      for (var i = 0; i < otherHeaders.length && found === -1; i++) if (wanted !== null && key(otherHeaders[i]) === wanted) found = i;
+      if (found === -1) out.missing.push(id);
+      else out.mapping[id] = found;
+    });
+    return out;
+  }
+
   // Reads the rows of a parsed table into deals.
   //   table    { headers, rows } from csv.js
   //   mapping  the column position for each field, -1 for none
   //   options  { dateOrder: "auto" | "mdy" | "dmy" }
   // Returns { ok: false, message } or
-  //   { ok, deals, rows, skipped, skippedBy, closedLeftOut, stages, dayFirst,
-  //     datesSettled, has: { stage, close, owner, created, group } }
+  //   { ok, deals, rows, skipped, skippedBy, closedLeftOut, closed, stages,
+  //     dayFirst, datesSettled, has: { stage, close, owner, created, group, id } }
   // A deal is { row, amount, stage, owner, closeDay, createdDay }, with a
-  // `group` as well when a grouping column is picked. `row` is the line in
-  // the file, counting the header as line 1. `amount` is null when the cell
-  // was blank.
+  // `group` as well when a grouping column is picked and an `id` when a deal
+  // ID column is. `row` is the line in the file, counting the header as line
+  // 1. `amount` is null when the cell was blank. `closed` lists the ID and
+  // the stage of each row left out for being in a closed, won or lost stage,
+  // when a deal ID column is picked, so a comparison can say where a deal
+  // went.
   function read(table, mapping, options) {
     if (!table || !Array.isArray(table.headers) || !Array.isArray(table.rows))
       return { ok: false, message: "There are no deals to read." };
@@ -199,6 +232,7 @@
     var deals = [];
     var skippedBy = { amount: 0, close: 0, created: 0 };
     var closedLeftOut = 0;
+    var closed = [];
     var stages = [];
     var seenStage = new Set();
     for (var i = 0; i < table.rows.length; i++) {
@@ -210,6 +244,8 @@
       var stage = at.stage === -1 ? NO_STAGE : cleanName(row[at.stage], NO_STAGE);
       if (at.stage !== -1 && CLOSED_STAGE.test(stage)) {
         closedLeftOut++;
+        var closedId = at.id === -1 ? "" : cleanName(row[at.id], "");
+        if (closedId !== "") closed.push({ id: closedId, stage: stage });
         continue;
       }
       var amount = parseAmount(row[at.amount]);
@@ -245,6 +281,7 @@
         createdDay: createdDay,
       };
       if (at.group !== -1) deal.group = cleanName(row[at.group], NO_GROUP);
+      if (at.id !== -1) deal.id = cleanName(row[at.id], "");
       deals.push(deal);
     }
     return {
@@ -254,10 +291,11 @@
       skipped: skippedBy.amount + skippedBy.close + skippedBy.created,
       skippedBy: skippedBy,
       closedLeftOut: closedLeftOut,
+      closed: closed,
       stages: stages,
       dayFirst: detected.dayFirst,
       datesSettled: detected.settled,
-      has: { stage: at.stage !== -1, close: at.close !== -1, owner: at.owner !== -1, created: at.created !== -1, group: at.group !== -1 },
+      has: { stage: at.stage !== -1, close: at.close !== -1, owner: at.owner !== -1, created: at.created !== -1, group: at.group !== -1, id: at.id !== -1 },
     };
   }
 
@@ -276,6 +314,7 @@
     detectDayFirst: detectDayFirst,
     cleanName: cleanName,
     guessColumns: guessColumns,
+    sameColumns: sameColumns,
     read: read,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

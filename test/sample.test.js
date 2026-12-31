@@ -36,7 +36,7 @@ test("the sample has 40 deals, seven columns and no row that is skipped", () => 
 });
 
 test("every column is guessed from the sample's headers", () => {
-  assert.deepEqual(D.guessColumns(table.headers), { amount: 3, stage: 2, close: 4, owner: 1, created: 5, group: 6 });
+  assert.deepEqual(D.guessColumns(table.headers), { amount: 3, stage: 2, close: 4, owner: 1, created: 5, group: 6, id: 0 });
 });
 
 test("the sample is plainly made up: numbered deal names and four first names", () => {
@@ -205,4 +205,48 @@ test("the example's made-up segment figures add up to the example's gap, and gro
   assert.deepEqual(grouped.stages, plain.stages);
   assert.equal(plain.hasGroups, false);
   assert.deepEqual(plain.groups, []);
+});
+
+// The made-up earlier file the example compares with.
+const earlierFile = fs.readFileSync(path.join(__dirname, "..", "sample-deals-earlier.csv"), "utf8").replace(/\r\n/g, "\n");
+const earlierTable = Csv.parse(Sample.CSV_EARLIER);
+const mapping = D.guessColumns(table.headers);
+const earlierRead = D.read(earlierTable, D.sameColumns(table.headers, mapping, earlierTable.headers).mapping, { dateOrder: "mdy" });
+
+test("the earlier deals built into the page are the same text as the CSV file in the repo", () => {
+  assert.equal(Sample.CSV_EARLIER, earlierFile);
+});
+
+test("the earlier file has the same columns, 37 deals, no row skipped, and is plainly made up", () => {
+  assert.deepEqual(earlierTable.headers, table.headers);
+  assert.equal(earlierRead.deals.length, 37);
+  assert.equal(earlierRead.skipped, 0);
+  earlierTable.rows.forEach((row) => assert.match(row[0], /^Example deal \d\d$/));
+  assert.equal(new Set(earlierTable.rows.map((row) => row[0])).size, 37);
+  assert.equal(new Set(table.rows.map((row) => row[0])).size, 40);
+  assert.doesNotMatch(Sample.CSV_EARLIER, /@|https?:|\.com|Inc|LLC|Ltd/);
+  // No deal in the earlier file was created after the day it stands for.
+  earlierRead.deals.forEach((deal) => assert.ok(deal.createdDay <= D.parseDate("2027-02-01", false), deal.id));
+});
+
+test("the example shows every kind of change, and its month figures add up to the gap", () => {
+  const r = C.calculate(
+    { target: e.target, closed: e.closed, winRate: e.winRate, cycleDays: e.cycleDays, daysLeft: e.daysLeft, avgDeal: e.avgDeal, asOfDay: D.parseDate(e.asOf, false) },
+    {
+      deals: read.deals, stageRates: new Map(e.stageRates), hasOwner: true, hasClose: true, hasCreated: true, monthTargets: new Map(e.monthTargets),
+      earlier: { deals: earlierRead.deals, closed: e.earlierClosed, hasStage: true, hasClose: true },
+    }
+  );
+  const k = r.compare.kinds;
+  assert.deepEqual(
+    ["added", "removed", "amountUp", "amountDown", "stageForward", "stageBack", "stageMoved", "closePushed", "closePulled"].map((name) => k[name].count),
+    [6, 3, 2, 2, 5, 2, 0, 5, 1]
+  );
+  assert.equal(r.compare.matched, 34);
+  assert.equal(r.compare.leftCount, 0);
+  assert.deepEqual([r.compare.earlier.usable, r.compare.now.usable], [1345000, 1244000]);
+  assert.equal(e.monthTargets.reduce((sum, entry) => sum + entry[1], 0), r.remaining);
+  assert.equal(r.months.rows.reduce((sum, row) => sum + row.usableAmount, 0), r.usable);
+  assert.ok(e.earlierClosed < e.closed);
+  assert.deepEqual([r.aging.over.count, r.aging.over.amount, r.aging.threshold], [21, 890000, e.cycleDays]);
 });
