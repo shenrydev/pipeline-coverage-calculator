@@ -33,10 +33,13 @@ The built-in example, with made-up numbers and deals, at 1280 pixels wide.
 - **Deals to check:** a close date that has passed, no close date, or no amount, with the row in the file for each.
 - **By owner:** when the file has an owner column. What is still to close is split evenly. Type an owner's own figure and the rest is split again between the other owners, so the owners always add up to the gap. If the typed figures add up to more than the gap, the page says by how much.
 - **By segment, region or any other column:** pick any column of the deals file as a grouping. Each group shows its deals, usable pipeline and weighted pipeline, worked out the same way as for an owner. A blank cell goes in a group named (unassigned). The gap is not split between groups, because nothing in the file says how your target divides. Type what a group still has to close to see its coverage and its expected gap.
+- **By close month, inside the period:** usable and weighted pipeline for each month from the as of date to the day the period ends, by close date. Type what a month still has to close to see its coverage and expected gap. A target is never split between months for you.
+- **Deal aging:** days open for each deal, from its created date to the as of date you set. The page counts the deals, and the amount, open longer than your own cycle length, or longer than a number of days you type, and shows the average and the longest by stage. No other threshold is built in.
+- **What changed since an earlier file:** load a second, earlier export of the same deals and pick the column that holds the deal ID. The page lists deals added and removed, amounts that went up or down, stages that moved forward or back, and close dates pushed out or pulled in, with the days. It sets usable pipeline, weighted pipeline and coverage side by side for the two files. Both files are read in the page and nothing is stored.
 - **A chart and a table:** target, closed won, weighted pipeline and gap as bars, with the same numbers in a table under it.
-- **Copy summary as Markdown, Download results as CSV, Print:** for a doc, a sheet or a meeting. The what-if, the next period and the groups are in all three. The example prints on four pages.
+- **Copy summary as Markdown, Download results as CSV, Print:** for a doc, a sheet or a meeting. The what-if, the next period, the groups, the months, the aging and the changes since an earlier file are in all three. The example prints on six pages.
 - **Copy link to these inputs:** a link that opens the page with the same quick numbers, with the push out percent, the period length and the next target when you typed them. Deals are never put in a link, and a link made by an earlier version still opens.
-- **Load an example and Clear:** try it with made-up numbers and 40 made-up deals in three made-up segments, then start again.
+- **Load an example and Clear:** try it with made-up numbers, 40 made-up deals in three made-up segments and a made-up earlier file of the same deals, then start again.
 - **Keyboard and screen reader friendly:** every field has a label, messages are announced, and wide tables scroll inside their own box. It works on a screen 360 pixels wide.
 
 ## Use it
@@ -48,9 +51,11 @@ Open the [live demo](https://shenrydev.github.io/pipeline-coverage-calculator/),
 3. Optional: type your win rate for each stage, and pick a column to group by, such as segment or region.
 4. Optional: type the percent of pipeline you expect to push out, to see the answer with and without it.
 5. Optional: with deals loaded, type the days in a full period and a target for the next period, to see what the next period starts with.
-6. Read the short answer, then copy, download, print or share it.
+6. Optional: with deals loaded, type what each month still has to close, and a number of days after which a deal counts as open too long.
+7. Optional: pick the Deal ID column and choose an earlier export of the same deals, to see what changed since.
+8. Read the short answer, then copy, download, print or share it.
 
-The file `sample-deals.csv` in this repository is the example's 40 deals, with a Segment column to group by. You can use it to see the shape of a file that works.
+The file `sample-deals.csv` in this repository is the example's 40 deals, with a Segment column to group by. You can use it to see the shape of a file that works. The file `sample-deals-earlier.csv` is a made-up earlier export of the same deals, to try the comparison with.
 
 ## The deals file
 
@@ -60,7 +65,9 @@ The file `sample-deals.csv` in this repository is the example's 40 deals, with a
 - Limits: 5 MB, 20,000 rows and 30 different stages. Past 50 owners, or 50 groups, the smallest are added together in one row. The first 25 deals to check are listed and the rest are counted.
 - A row with an amount or a date that cannot be read is skipped, and the page says how many and why. A row in a stage named closed, won or lost is left out, since it is not open pipeline.
 - Any one column can be picked to group by: segment, region, product, or anything else in the file. A header with segment, region, territory, product, industry, vertical or team in it is picked for you. A blank cell goes in the group (unassigned).
-- Only the columns you pick are used. Deal names and anything else in the file are ignored.
+- A Deal ID column is optional. It is picked for you when a header is ID, Deal, Opportunity, or one of those with ID, name or number after it. The ID is used to match a deal with itself in an earlier file, and to name a deal in the aging list and the list of changes.
+- An earlier file is read the same way, by the columns whose headers match the ones picked in the file loaded now. Capitals do not matter. It needs the Deal ID and the amount. Without a stage or a close date column it is still compared, by what it has.
+- Only the columns you pick are used. Deal names, unless you pick them as the ID, and anything else in the file are ignored.
 
 ## How this is worked out
 
@@ -86,6 +93,15 @@ The file `sample-deals.csv` in this repository is the example's 40 deals, with a
 | Next period: starting pipeline | the loaded deals that cannot close in this period and have a close date inside the next one |
 | Next period: coverage at the start | starting pipeline / the next period's target |
 | Next period: weighted starting pipeline | the sum of each of those deals x its stage's win rate |
+| By close month | usable pipeline and weighted pipeline, added up by the month of each deal's close date, from the as of date to the day the period ends |
+| A month's coverage | the month's usable pipeline / the figure you typed for the month |
+| A month's expected gap | the figure you typed for the month - the month's weighted pipeline, never below zero |
+| Days open | the as of date - the created date |
+| Open too long | days open above your average sales cycle, or above the number of days you typed |
+| Average days open for a stage | the sum of days open of its deals / the number of those deals |
+| Close date pushed out, in days | the close date now - the close date in the earlier file |
+| Change between two files | the figure for the file loaded now - the same figure for the earlier file |
+| Open pipeline, from the earlier file to now | open pipeline in the earlier file + added - removed + amounts up - amounts down = open pipeline now |
 
 - **Why 1 / win rate:** if you win 25% of the pipeline you open, each 1 of target needs 4 of pipeline. At 50% it needs 2. "3x" is the answer at a 33.3% win rate and at no other.
 - **Worked backwards from stage rates:** the stage version uses one blended rate, the weighted pipeline divided by the usable pipeline. It assumes more pipeline would sit in the same mix of stages as the usable pipeline you have now. It shows only when you typed a win rate for at least one stage. No multiple is ever suggested: both columns come from your own rates.
@@ -97,11 +113,15 @@ The file `sample-deals.csv` in this repository is the example's 40 deals, with a
 - **By group:** a group's usable and weighted pipeline are worked out the same way as an owner's. The gap is not split between groups, because nothing in the file says how your target divides. Segments and regions are rarely the same size, so an even split would be a made-up number. A group gets a coverage and an expected gap only when you type what it still has to close: coverage = the group's usable pipeline / that figure, and expected gap = that figure - the group's weighted pipeline. The page adds up the figures you typed and says how they compare with the gap.
 - **Slippage what-if:** the percent is your own assumption. It comes off usable pipeline evenly within a stage, so the weighted pipeline falls by the same share. The short answer at the top, the four figures, the chart and the by owner table stay as they are, and the what-if sits beside them.
 - **Next period:** a deal set aside as created too recently counts only if its close date is inside the next period. A deal with a close date after the next period, or with none in it, is counted and left out.
+- **By close month:** only usable pipeline is counted, so a deal that cannot close in time is in no month. A close date before the as of date goes in the row "Close date has passed", and a deal with no close date in the row "No close date", so the rows add up to usable pipeline. The first month starts on the as of date and the last one ends when the period does. A target is never split between months. The page adds up the figures you typed and says how they compare with the gap.
+- **Deal aging:** days open = the as of date - the created date, for every open deal in the file, usable or not. The threshold is your average sales cycle, or the number of days you type for this table. There is no other one. Exactly that many days is not over it.
+- **Compared with an earlier file:** a deal is the same deal when the Deal ID column holds the same text in both files. Both files are measured with the same period end, cycle length and win rates, so the change in usable pipeline, weighted pipeline and coverage is what the deals did. If you type closed won for the day of the earlier file, its coverage uses the gap of that day. If you do not, both use the gap as it is now.
+- **Stage moved forward or back:** the tool does not know the order of your stages. A stage counts as further along when the win rate you typed for it is higher. With no win rate typed for one of the two stages, or the same rate for both, the move is counted with no direction.
 - **Edge cases:** at a 0% win rate the page says no amount of pipeline is enough. With no target, or a target of zero, it asks for one. When closed won has reached the target, it says the target is met.
 
 ## The example
 
-"Load an example" fills in made-up numbers: a target of $1,000,000, $380,000 closed won, a 25% win rate, a 40 day cycle, 44 days left as of Feb 15, 2027, and an average deal of $35,000. It loads 40 made-up deals with example stage win rates of 10%, 15%, 25%, 45% and 70%. It also fills in a made-up 20% of pipeline pushing out, 90 days in a full period, and a next period target of $1,100,000. Each deal sits in one of three made-up segments, or in none, and three segments have a made-up figure for what they still have to close: $300,000, $220,000 and $100,000.
+"Load an example" fills in made-up numbers: a target of $1,000,000, $380,000 closed won, a 25% win rate, a 40 day cycle, 44 days left as of Feb 15, 2027, and an average deal of $35,000. It loads 40 made-up deals with example stage win rates of 10%, 15%, 25%, 45% and 70%. It also loads a made-up earlier file of the same deals, with made-up figures for each month. It fills in a made-up 20% of pipeline pushing out, 90 days in a full period, and a next period target of $1,100,000. Each deal sits in one of three made-up segments, or in none, and three segments have a made-up figure for what they still have to close: $300,000, $220,000 and $100,000.
 
 > Short by $221,950. You need 26 more deals created by Feb 19, 2027.
 
@@ -203,12 +223,116 @@ With the example's made-up 20% pushed out, $248,800 leaves the period:
 | Qualified | 2 | $76,000 | 15% | $11,400 |
 | Proposal | 1 | $32,000 | 25% | $8,000 |
 
+### By close month
+
+The example's figures for what each month still has to close are made up: $150,000 for the rest of February and $470,000 for March.
+
+> Usable pipeline by the month of the close date, from Feb 15, 2027 to Mar 31, 2027. A month the period starts or ends inside is counted in part, and its row says which days. You typed $620,000 for 2 months. That adds up to the $620,000 still to close.
+
+| Close month | Deals | Usable pipeline | Weighted | Still to close | Coverage | Expected gap |
+| --- | --- | --- | --- | --- | --- | --- |
+| Close date has passed | 3 | $69,000 | $15,350 |  |  |  |
+| Feb 2027 (Feb 15 to Feb 28) | 3 | $113,000 | $79,100 | $150,000 | 0.8x | $70,900 |
+| Mar 2027 | 27 | $1,031,000 | $295,850 | $470,000 | 2.2x | $174,150 |
+| No close date | 1 | $31,000 | $7,750 |  |  |  |
+
+### Deal aging
+
+The example's cycle length is a made-up 40 days, and no other number of days is typed, so that is the threshold.
+
+> Days open is the as of date, Feb 15, 2027, less the created date. The 40 deals with a created date have been open 52 days on average, and 112 days at most. 21 deals worth $890,000 have been open longer than 40 days, your average sales cycle. The tables call that open too long. That number is yours. No other threshold is used.
+
+| Stage | Deals | Average days open | Most days open | Open too long | Amount open too long |
+| --- | --- | --- | --- | --- | --- |
+| Discovery | 9 | 12 | 21 | 0 | $0 |
+| Qualified | 10 | 37 | 84 | 3 | $102,000 |
+| Proposal | 10 | 58 | 87 | 7 | $325,000 |
+| Negotiation | 7 | 82 | 98 | 7 | $304,000 |
+| Contract sent | 4 | 107 | 112 | 4 | $159,000 |
+
+| Row in the file | Deal ID | Stage | Owner | Amount | Created | Days open | Open too long |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 31 | Example deal 30 | Contract sent | Priya | $37,000 | Oct 26, 2026 | 112 | Yes |
+| 10 | Example deal 09 | Contract sent | Avery | $52,000 | Oct 29, 2026 | 109 | Yes |
+| 40 | Example deal 39 | Contract sent | Mateo | $46,000 | Nov 2, 2026 | 105 | Yes |
+| 20 | Example deal 19 | Contract sent | Jordan | $24,000 | Nov 4, 2026 | 103 | Yes |
+| 29 | Example deal 28 | Negotiation | Priya | $66,000 | Nov 9, 2026 | 98 | Yes |
+
+On the page and in the summary the list goes on: the 25 deals open longest are listed. 15 more deals are counted above and not listed.
+
+### What changed since the earlier file
+
+The earlier file, `sample-deals-earlier.csv`, is made up too: the same deals as they stood two weeks before, with a made-up $310,000 closed won on that day.
+
+> Deals are matched by the column Deal. The earlier file has 37 open deals and the file loaded now has 40. 34 deals are in both. A stage counts as further along when the win rate typed for it is higher.
+
+| Measure | Earlier file | Now | Change |
+| --- | --- | --- | --- |
+| Open deals | 37 | 40 | +3 |
+| Open pipeline | $1,345,000 | $1,469,000 | +$124,000 |
+| Cannot close in time | $0 | $225,000 | +$225,000 |
+| Usable pipeline | $1,345,000 | $1,244,000 | -$101,000 |
+| Weighted pipeline (by stage) | $402,950 | $398,050 | -$4,900 |
+| Gap to target | $690,000 | $620,000 | -$70,000 |
+| Coverage you have (usable pipeline / gap) | 1.9x | 2.0x | +0.1x |
+
+> Both files are measured with the numbers typed above: the same period end, cycle length and win rates. The earlier file is set against the gap on its own day, from the $310,000 closed won you typed for it.
+
+| What changed | Deals | Amount | Detail |
+| --- | --- | --- | --- |
+| Added: in the file now, not in the earlier one | 6 | $212,000 |  |
+| Removed: in the earlier file, not in the file now | 3 | $85,000 |  |
+| Amount went up | 2 | +$12,000 | The total change in amount |
+| Amount went down | 2 | -$15,000 | The total change in amount |
+| Stage moved forward | 5 | $207,000 |  |
+| Stage moved back | 2 | $58,000 |  |
+| Close date pushed out | 5 | $186,000 | By 17 days on average, and 28 days at most |
+| Close date pulled in | 1 | $36,000 | By 7 days |
+
+| From the earlier file to now | Open pipeline |
+| --- | --- |
+| Open pipeline in the earlier file | $1,345,000 |
+| Deals added | +$212,000 |
+| Deals removed | -$85,000 |
+| Amounts that went up | +$12,000 |
+| Amounts that went down | -$15,000 |
+| Open pipeline now | $1,469,000 |
+
+| Deal ID | Amount | What changed | Earlier file | Now |
+| --- | --- | --- | --- | --- |
+| Example deal 22 | $60,000 | Added | Not in the file | Discovery |
+| Example deal 33 | $50,000 | Added | Not in the file | Qualified |
+| Example deal 02 | $42,000 | Added | Not in the file | Discovery |
+| Example deal 31 | $25,000 | Added | Not in the file | Discovery |
+| Example deal 21 | $20,000 | Added | Not in the file | Discovery |
+| Example deal 12 | $15,000 | Added | Not in the file | Discovery |
+| Example deal 41 | $45,000 | Removed | Negotiation | Not in the file |
+| Example deal 42 | $28,000 | Removed | Proposal | Not in the file |
+| Example deal 43 | $12,000 | Removed | Discovery | Not in the file |
+| Example deal 05 | $64,000 | Amount went up by $6,000 | $58,000 | $64,000 |
+| Example deal 28 | $66,000 | Amount went up by $6,000 | $60,000 | $66,000 |
+| Example deal 17 | $71,000 | Amount went down by $9,000 | $80,000 | $71,000 |
+| Example deal 34 | $28,000 | Amount went down by $6,000 | $34,000 | $28,000 |
+| Example deal 09 | $52,000 | Stage moved forward | Negotiation | Contract sent |
+| Example deal 39 | $46,000 | Stage moved forward | Negotiation | Contract sent |
+| Example deal 29 | $41,000 | Stage moved forward | Proposal | Negotiation |
+| Example deal 16 | $38,000 | Stage moved forward | Qualified | Proposal |
+| Example deal 03 | $30,000 | Stage moved forward | Discovery | Qualified |
+| Example deal 23 | $35,000 | Stage moved back | Proposal | Qualified |
+| Example deal 36 | $23,000 | Stage moved back | Negotiation | Proposal |
+| Example deal 04 | $55,000 | Close date pushed out by 21 days | Mar 9, 2027 | Mar 30, 2027 |
+| Example deal 35 | $44,000 | Close date pushed out by 14 days | Mar 12, 2027 | Mar 26, 2027 |
+| Example deal 27 | $32,000 | Close date pushed out by 28 days | Mar 18, 2027 | Apr 15, 2027 |
+| Example deal 18 | $29,000 | Close date pushed out by 7 days | Feb 24, 2027 | Mar 3, 2027 |
+| Example deal 15 | $26,000 | Close date pushed out by 14 days | Mar 26, 2027 | Apr 9, 2027 |
+| Example deal 08 | $36,000 | Close date pulled in by 7 days | Mar 31, 2027 | Mar 24, 2027 |
+
 ## Privacy
 
 Nothing you type or load is sent anywhere, and the browser enforces that.
 
 - There is no server, no login, no cookies, no storage and no analytics.
-- A deals file is read by the page, in your browser. It is never uploaded, stored or put in a link.
+- A deals file is read by the page, in your browser. It is never uploaded, stored or put in a link. The same goes for an earlier file you compare it with.
 - The address bar does not change while you type. A link with your numbers is only built when you press "Copy link to these inputs".
 - The numbers in a link sit after the `#`, the part of an address a browser never sends to a server. When someone opens the link, the page reads the numbers and removes them from the address.
 - A link holds the quick numbers only, which now include the push out percent, the days in a full period and the next period's target. A push out percent typed for one stage is never in a link. With deals loaded, the open pipeline in the link is their total, and the page that opens works from that total and your overall win rate.
@@ -230,7 +354,12 @@ Details and how to check it yourself are in [SECURITY.md](SECURITY.md).
 - A row in a stage named closed, won or lost is left out by its name alone.
 - The by owner table only knows owners who have an open deal in the file, and it does not know what each owner has already closed.
 - A group has no coverage and no gap until you type what it still has to close. The tool does not know what each group has already closed, and it does not guess how a target divides. The group table does not use the push out percent.
-- The link carries the quick numbers only: no deals, no stage rates, no stage push out percents, no owner targets, no group names and no group figures.
+- The by close month table does not know what each month has already closed, and it does not use the push out percent. A period that runs over more than 24 months shows no table.
+- Days open say how long a deal has existed, not whether anyone is working it. A deal with no created date, or one created after the as of date, is left out of aging and counted. Days open are listed for the 25 deals open longest, and the rest are counted.
+- Two files are only compared when a Deal ID column is picked and the earlier file has the same headers. A deal that was won, lost or deleted since shows as removed, because a file of open deals cannot say which. If the file loaded now still holds the row in a closed, won or lost stage, the page says so.
+- A row with no ID, or with an ID that a file holds more than once, is left out of the changes and counted. A row that could not be read in one file can show as added or removed.
+- A close date that was blank in one of the files is not counted as moved. The 25 largest deals of each kind of change are listed, and the rest are counted.
+- The link carries the quick numbers only: no deals, no stage rates, no stage push out percents, no owner targets, no group names and no group figures. An earlier file, the month figures and the aging days are never in it either.
 - Five currencies are offered. The currency changes the sign shown and nothing else. Nothing is converted.
 - Nothing is saved. Close or reload the page and the numbers and deals are gone, unless you copied a link or downloaded a file.
 
@@ -246,22 +375,23 @@ Needs Node 20 or newer. No install step.
 node --test
 ```
 
-There are 635 tests. They run on Linux and Windows on every push.
+There are 704 tests. They run on Linux and Windows on every push.
 
 ## Files
 
 | File | What it is |
 |---|---|
 | `index.html` | The page |
-| `coverage.js` | The math: gap, coverage, the pipeline needed worked backwards, weighted pipeline, timing rules, flags, owners, groups, the slippage what-if and the next period. No DOM |
-| `deals.js` | Reads amounts, dates and columns from the rows of a file, and counts what it skips. No DOM |
+| `coverage.js` | The math: gap, coverage, the pipeline needed worked backwards, weighted pipeline, timing rules, flags, owners, groups, the slippage what-if, the next period, close months, deal aging and the changes since an earlier file. No DOM |
+| `deals.js` | Reads amounts, dates and columns from the rows of a file, counts what it skips, and finds the same columns in an earlier file. No DOM |
 | `csv.js` | Reads CSV text, and writes it with formula cells made safe |
 | `format.js` | Writes money, ratios, percents and dates |
 | `share.js` | Packs the quick numbers into a link and reads them back, refusing anything malformed |
-| `report.js` | Builds the verdict line, the worked backwards rows, the what-if and next period rows, the owner and group notes, the Markdown summary and the CSV rows, and escapes every name from a file |
+| `report.js` | Builds the verdict line, the worked backwards rows, the what-if and next period rows, the owner and group notes, the month, aging and earlier file rows, the Markdown summary and the CSV rows, and escapes every name from a file |
 | `chart.js` | Draws the four bars as plain SVG |
-| `sample.js` | The example's numbers, its 40 deals and their made-up segments, built into the page |
+| `sample.js` | The example's numbers, its 40 deals and their made-up segments, and the made-up earlier file, built into the page |
 | `sample-deals.csv` | The same 40 made-up deals as a file |
+| `sample-deals-earlier.csv` | The made-up earlier export of those deals, as a file |
 | `app.js` | Connects the fields and the file to the math and writes the results |
 | `guard.js` | Keeps the page hidden if another site tries to embed it |
 | `style.css` | Styles, light and dark, and the print layout |
