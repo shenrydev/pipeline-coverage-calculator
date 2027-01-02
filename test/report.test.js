@@ -1165,3 +1165,44 @@ test("an @ before a letter or a digit of any script, not only an unaccented one,
   // An @ before a space or a mark is still left as it is.
   assert.equal(R.escapeMarkdown("5 @ 10, @"), "5 @ 10, @");
 });
+
+test("a shortfall that ends in fifty cents rounds away from zero in the worked backwards row, as the amounts beside it and the verdict do", () => {
+  const result = quick({ target: 1000.5, closed: 0, open: 0, winRate: 100 });
+  const short = neededTexts(result).find((row) => row[0] === "Pipeline short of what is needed (needed - have)");
+  assert.equal(short[1], "$1,001 - $0 = $1,001 short");
+  assert.match(R.verdict(result, "USD", F), /^Short by \$1,001\./);
+  // A surplus that ends in fifty cents rounds the same way, and under half a unit either way is exact.
+  const over = neededTexts(quick({ target: 1000, closed: 0, open: 2000.5, winRate: 100 })).find((row) => row[0] === "Pipeline short of what is needed (needed - have)");
+  assert.equal(over[1], "None. You have $1,001 more than the $1,000 needed");
+  const exact = neededTexts(quick({ target: 1000.4, closed: 0, open: 1000, winRate: 100 })).find((row) => row[0] === "Pipeline short of what is needed (needed - have)");
+  assert.equal(exact[1], "$1,000 - $1,000 = $0, exactly what is needed");
+});
+
+test("a fall and a rise of the same size round the same way in the table of totals, in words and in the numbers for the CSV", () => {
+  const totals = (earlier, now) => {
+    const side = (open, coverage) => ({ count: 1, open: open, late: 0, usable: open, weighted: open, remaining: 1000, coverage: coverage });
+    return R.compareTotalRows({ compare: { earlier: side(earlier[0], earlier[1]), now: side(now[0], now[1]) } }, "USD", F);
+  };
+  const find = (rows, label) => rows.find((row) => row.label === label);
+  const down = totals([1000.125, 1.5], [1000, 1.25]);
+  const up = totals([1000, 1.25], [1000.125, 1.5]);
+  // A quarter of a turn of coverage is 0.3x up and 0.3x down.
+  assert.equal(find(up, "Coverage you have (usable pipeline / gap)").change, "+0.3x");
+  assert.equal(find(down, "Coverage you have (usable pipeline / gap)").change, "-0.3x");
+  // Twelve and a half cents is 0.13 up and 0.13 down.
+  assert.equal(find(up, "Open pipeline").values[2], 0.13);
+  assert.equal(find(down, "Open pipeline").values[2], -0.13);
+  // A change under half a tenth is no change, and is never written as minus nothing.
+  assert.equal(find(totals([1000, 1.5], [1000, 1.46]), "Coverage you have (usable pipeline / gap)").change, "No change");
+});
+
+test("a step down in the bridge keeps the same cents as the same step up", () => {
+  const bridge = (changes) =>
+    R.compareBridgeRows({ compare: { leftCount: 1, bridge: Object.assign({ earlier: 1000, added: 0, removed: 0, up: 0, down: 0, other: 0, now: 1000 }, changes) } }, "USD", F);
+  const value = (rows, label) => rows.find((row) => row.label === label).value;
+  assert.equal(value(bridge({ up: 0.125 }), "Amounts that went up"), 0.13);
+  assert.equal(value(bridge({ down: 0.125 }), "Amounts that went down"), -0.13);
+  assert.equal(value(bridge({ removed: 0.125 }), "Deals removed"), -0.13);
+  assert.equal(value(bridge({ other: -0.125 }), "Rows that could not be matched, net"), -0.13);
+  assert.equal(value(bridge({ other: 0.125 }), "Rows that could not be matched, net"), 0.13);
+});

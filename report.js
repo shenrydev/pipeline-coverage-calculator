@@ -152,7 +152,7 @@
       return F.money(value, currency);
     };
     var num = function (value) {
-      return value === null || value === undefined ? "" : Math.round(value * 100) / 100;
+      return value === null || value === undefined ? "" : cents(value);
     };
     var inputs = result.inputs;
     var gap = result.remaining;
@@ -203,9 +203,11 @@
     row("Pipeline short of what is needed (needed - have)", function (part) {
       if (part.pipeline === null) return none;
       if (part.have === null) return NEEDS_MORE;
-      var whole = Math.round(part.difference);
-      if (whole > 0) return "None. You have " + money(whole) + " more than the " + money(part.pipeline) + " needed";
-      return money(part.pipeline) + " - " + money(part.have) + " = " + money(-whole) + (whole === 0 ? ", exactly what is needed" : " short");
+      // Half a unit rounds away from zero, as F.money rounds the amounts
+      // beside it, so a shortfall reads the same here as in the verdict.
+      var whole = Math.round(Math.abs(part.difference));
+      if (whole > 0 && part.difference > 0) return "None. You have " + money(whole) + " more than the " + money(part.pipeline) + " needed";
+      return money(part.pipeline) + " - " + money(part.have) + " = " + money(whole) + (whole === 0 ? ", exactly what is needed" : " short");
     }, function (part) {
       return part.difference === null ? "" : num(Math.max(0, -part.difference));
     });
@@ -233,7 +235,7 @@
       return value === null ? NEEDS_MORE : F.money(value, currency);
     };
     var num = function (value) {
-      return value === null ? "" : Math.round(value * 100) / 100;
+      return value === null ? "" : cents(value);
     };
     var inputs = result.inputs;
     var deals = result.mode === "deals";
@@ -456,7 +458,7 @@
       return value === null ? NEEDS_MORE : F.money(value, currency);
     };
     var num = function (value) {
-      return value === null || value === undefined ? "" : Math.round(value * 100) / 100;
+      return value === null || value === undefined ? "" : cents(value);
     };
     var deals = result.mode === "deals";
     var rows = [];
@@ -548,7 +550,7 @@
       return value === null ? NEEDS_MORE : F.money(value, currency);
     };
     var num = function (value) {
-      return value === null ? "" : Math.round(value * 100) / 100;
+      return value === null ? "" : cents(value);
     };
     var rows = [];
     function row(label, text, value) {
@@ -575,6 +577,13 @@
   // "Feb 15" for a day number: the date with its year left off.
   function shortDate(day, F) {
     return F.date(day).split(",")[0];
+  }
+
+  // A number for the CSV, to the cent. Half a cent rounds away from zero,
+  // so a decrease keeps the same cents as an increase of the same size.
+  function cents(value) {
+    var rounded = Math.round(Math.abs(value) * 100) / 100;
+    return value < 0 && rounded > 0 ? -rounded : rounded;
   }
 
   // A change in an amount, with its sign: "+$6,000", "-$9,000" or "No change".
@@ -806,7 +815,7 @@
     var compare = result.compare;
     if (!compare) return [];
     var num = function (value) {
-      return value === null || value === undefined ? "" : Math.round(value * 100) / 100;
+      return value === null || value === undefined ? "" : cents(value);
     };
     var rows = [];
     function row(label, key, text, change) {
@@ -836,8 +845,10 @@
     row("Weighted pipeline (by stage)", "weighted", money, moneyChange);
     row("Gap to target", "remaining", money, moneyChange);
     row("Coverage you have (usable pipeline / gap)", "coverage", F.ratio, function (value) {
-      var tenths = Math.round(value * 10) / 10;
-      return tenths === 0 ? "No change" : (tenths > 0 ? "+" : "") + F.ratio(tenths);
+      // Half a tenth rounds away from zero, so a fall reads the same as a
+      // rise of the same size.
+      var tenths = Math.round(Math.abs(value) * 10) / 10;
+      return tenths === 0 ? "No change" : (value > 0 ? "+" : "-") + F.ratio(tenths);
     });
     return rows;
   }
@@ -872,7 +883,7 @@
     if (!compare) return [];
     var bridge = compare.bridge;
     var num = function (value) {
-      return Math.round(value * 100) / 100;
+      return cents(value);
     };
     var rows = [];
     function row(label, value, signed) {
@@ -1097,7 +1108,7 @@
   // before it is written.
   function buildCsvRows(result, currency, F) {
     var num = function (value) {
-      return value === null || value === undefined ? "" : Math.round(value * 100) / 100;
+      return value === null || value === undefined ? "" : cents(value);
     };
     var rows = [CSV_HEADERS];
     function pad(row) {

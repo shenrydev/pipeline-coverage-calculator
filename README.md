@@ -375,7 +375,7 @@ Needs Node 20 or newer. No install step.
 node --test
 ```
 
-There are 706 tests. They run on Linux and Windows on every push.
+There are 709 tests. They run on Linux and Windows on every push.
 
 ## Files
 
